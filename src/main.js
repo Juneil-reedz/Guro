@@ -6,7 +6,7 @@ import "./styles.css";
 import { $, esc, icon, notify, fail, busy, flag, loading, openM, closeM, confirmBox, uid, val, sleep, todayISO, fmtDate, errText, hm } from "./ui.js";
 import { call, load, save, saveMany, remove, all, byId, ofClass, kv, kvSet, isDesktop, openPath, openUrl, D } from "./db.js";
 import { sb, SYNC, syncNow, signIn, signUp, signOut, resetPassword, resendConfirmation, disconnectStudent, approveStudents, accountActive, daysLeft, updateProfile, sendFeedback, fileUrl, downloadTo } from "./cloud.js";
-import { defaultComps, DEFAULT_TRANS, TERMS, termPct, transmute, compPct, finalPct, attendanceOf, atRisk, passing, snapshot } from "./grades.js";
+import { defaultComps, DEFAULT_TRANS, TERMS, PERIOD_SETS, termsOf, lastTerm, periodWeights, termPct, transmute, compPct, finalPct, attendanceOf, atRisk, passing, snapshot } from "./grades.js";
 import * as V from "./views.js";
 import { S, MARK, classes, students, scoresOf, attOf } from "./views.js";
 import { STUDENT_SITE, FEEDBACK_EMAIL, PRICE_MONTHLY, MAX_FILE_MB } from "./shared/config.js";
@@ -94,7 +94,7 @@ async function pickFiles() {
   const r = await open({ multiple: true, title: "Choose files" });
   return !r ? [] : Array.isArray(r) ? r : [r];
 }
-let DRAFT_FILES = [];
+let DRAFT_FILES = [], ASG_FILES = [];
 function printDoc(title, sub, bodyHtml) {
   $("printarea").innerHTML = `<h1>${esc(title)}</h1><div class="pm">${sub}</div>${bodyHtml}`;
   setTimeout(() => window.print(), 60);
@@ -287,7 +287,21 @@ async function action(act, t, d, e) {
     case "copyinvite": { const x = byId("classes", d.id); const msg = `Join ${x.code} (${x.section}) on Guro to see announcements, your grades and to hand in work:\n1. Open ${STUDENT_SITE}\n2. Create an account\n3. Enter the class code ${x.joinCode.slice(0, 3)}-${x.joinCode.slice(3)} and your student number`; await navigator.clipboard.writeText(msg); return notify("ok", "Invite message copied", "Paste it in your class group chat."); }
 
     /* ---------- assignments ---------- */
-    case "newasg": return openM(V.asgForm(byId("classes", d.id)));
+    case "newasg": ASG_FILES = []; return openM(V.asgForm(byId("classes", d.id)));
+    case "attachasg": {
+      for (const p of await pickFiles()) { const f = await call("import_file", { classId: d.id, path: p }); if (f.size > MAX_FILE_MB * 1048576) { notify("err", `${f.name} is too big`, `Files can be up to ${MAX_FILE_MB} MB.`); continue; } ASG_FILES.push(f); }
+      $("afiles").innerHTML = ASG_FILES.map((f) => `<span class="att-chip">📄 ${esc(f.name)}</span>`).join("");
+      return;
+    }
+    case "asgaddfiles": {
+      const a = byId("assignments", d.id), add = [];
+      for (const p of await pickFiles()) { const f = await call("import_file", { classId: a.classId, path: p }); if (f.size > MAX_FILE_MB * 1048576) { notify("err", `${f.name} is too big`, `Files can be up to ${MAX_FILE_MB} MB.`); continue; } add.push({ name: f.name, path: f.path, size: f.size }); }
+      if (!add.length) return;
+      await save("assignments", { ...a, files: [...(a.files || []), ...add] });
+      await render(true); await syncNow(); await render(true);
+      return notify("ok", `${add.length} file${add.length > 1 ? "s" : ""} attached`, SYNC.state === "ok" ? "Students can download them with the assignment." : "Students will see them after the next sync.");
+    }
+    case "openasgfile": { const a = byId("assignments", d.id), f = a.files[+d.i]; return busy(t, "Opening", async () => (f.path ? openPath(f.path) : openUrl(await fileUrl("materials", f.remote)))); }
     case "saveasg": {
       const title = val("a_title"), max = parseFloat(val("a_max"));
       if (!title) return flag("a_title", "Give the assignment a title");
@@ -301,7 +315,8 @@ async function action(act, t, d, e) {
         cp.items.push({ id: itemId, name: title.length > 14 ? title.split(":")[0].slice(0, 14) : title, max, date: todayISO(), assignmentId: id });
         await save("classes", { ...x, terms }, { sync: false });
       }
-      await save("assignments", { id, classId: d.id, title, instructions: $("a_ins").value.trim(), due: val("a_due") || null, max, term, itemId, created: new Date().toISOString() });
+      await save("assignments", { id, classId: d.id, title, instructions: $("a_ins").value.trim(), due: val("a_due") || null, max, term, itemId, files: ASG_FILES.map((f) => ({ name: f.name, path: f.path, size: f.size })), created: new Date().toISOString() });
+      ASG_FILES = [];
       S.cls.asg = id; closeM(); await render(true);
       await syncNow(); await render(true);
       return notify("ok", "Assignment created", SYNC.state === "ok" ? "Students can now hand in their work on the student app." : "Students will see it after the next sync.");
@@ -352,16 +367,19 @@ async function action(act, t, d, e) {
       for (const cp of terms[S.cls.term].comps) { cp.name = document.querySelector(`[data-cpn="${cp.id}"]`).value.trim() || cp.name; cp.w = parseFloat(document.querySelector(`[data-cpw="${cp.id}"]`).value) || 0; }
       const tot = terms[S.cls.term].comps.reduce((a, cp) => a + cp.w, 0);
       if (Math.abs(tot - 100) > 0.01) return notify("err", `The weights add up to ${tot}%`, "Make them add up to 100%.");
-      const midW = parseFloat(val("g_mid")), pass = parseFloat(val("g_pass")), absLimit = parseFloat(val("g_abs"));
-      if (!(midW >= 0 && midW <= 100)) return flag("g_mid", "Midterm weight must be from 0 to 100");
+      const pass = parseFloat(val("g_pass")), absLimit = parseFloat(val("g_abs"));
+      const pw = Object.fromEntries([...document.querySelectorAll("[data-pw]")].map((i) => [i.dataset.pw, parseFloat(i.value) || 0]));
+      const pwTot = Object.values(pw).reduce((a, b) => a + b, 0);
+      if (Math.abs(pwTot - 100) > 0.01) return notify("err", `The grading periods add up to ${pwTot}%`, "Make their weights in the final grade add up to 100%.");
+      const midW = pw.Midterm ?? c.midW ?? 50;
       if (!(pass > 0 && pass <= 100)) return flag("g_pass", "Passing percentage must be from 1 to 100");
-      const x = { ...c, terms, midW, pass, absLimit: absLimit >= 0 ? absLimit : 20 };
+      const x = { ...c, terms, midW, pw, pass, absLimit: absLimit >= 0 ? absLimit : 20 };
       await save("classes", x, { sync: false });
       if (act === "copygrading") {
         for (const o of classes().filter((k) => k.id !== c.id)) {
           const t2 = structuredClone(o.terms);
-          for (const term of TERMS) { const mine = x.terms[term].comps; t2[term].comps = mine.map((cp) => { const ex = t2[term].comps.find((k) => k.name === cp.name); return { id: ex?.id || uid(), name: cp.name, w: cp.w, items: ex?.items || [] }; }); for (const ex of o.terms[term].comps) if (ex.items.length && !t2[term].comps.some((k) => k.id === ex.id)) t2[term].comps.push({ ...ex, w: 0 }); }
-          await save("classes", { ...o, terms: t2, midW, pass, absLimit: x.absLimit, trans: x.trans }, { sync: false });
+          for (const term of termsOf(x)) { if (!t2[term]) t2[term] = { comps: [] }; const mine = x.terms[term].comps; t2[term].comps = mine.map((cp) => { const ex = t2[term].comps.find((k) => k.name === cp.name); return { id: ex?.id || uid(), name: cp.name, w: cp.w, items: ex?.items || [] }; }); for (const ex of o.terms[term].comps) if (ex.items.length && !t2[term].comps.some((k) => k.id === ex.id)) t2[term].comps.push({ ...ex, w: 0 }); }
+          await save("classes", { ...o, terms: t2, periods: termsOf(x), pw, midW, pass, absLimit: x.absLimit, trans: x.trans }, { sync: false });
         }
       }
       await render(true);
@@ -428,7 +446,7 @@ function report(kind, toCsv) {
   const sub = `${esc(c.code)} · ${esc(c.title)} · ${esc(c.section)} · ${esc(c.termLabel || "")}${kind !== "attendance" ? " · " + term : ""} · ${esc(kv("account")?.name || "")}`;
   let head = [], rows = [];
   if (kind === "grades") { head = ["#", "Student no.", "Name", "Percentage", "Grade", "Remarks"]; rows = st.map((s, i) => { const p = pctOf(s); return [i + 1, s.no, `${s.last}, ${s.first}`, p === null ? "" : p.toFixed(2), transmute(c, p), p === null ? "Incomplete" : passing(c, p) ? "Passed" : "Failed"]; }); }
-  if (kind === "record") { const t = term === "Final grade" ? "Finals" : term; const items = c.terms[t].comps.flatMap((cp) => cp.items.map((it) => ({ it, cp }))); head = ["Student no.", "Name", ...items.map(({ it }) => `${it.name} /${it.max}`), ...c.terms[t].comps.map((cp) => `${cp.name} %`), "%", "Grade"]; rows = st.map((s) => { const ss = sc[s.id] || {}, p = termPct(c, t, ss); return [s.no, `${s.last}, ${s.first}`, ...items.map(({ it }) => ss[it.id] ?? ""), ...c.terms[t].comps.map((cp) => { const v = compPct(cp, ss); return v === null ? "" : v.toFixed(1); }), p === null ? "" : p.toFixed(2), transmute(c, p)]; }); }
+  if (kind === "record") { const t = term === "Final grade" ? lastTerm(c) : termsOf(c).includes(term) ? term : termsOf(c)[0]; const items = c.terms[t].comps.flatMap((cp) => cp.items.map((it) => ({ it, cp }))); head = ["Student no.", "Name", ...items.map(({ it }) => `${it.name} /${it.max}`), ...c.terms[t].comps.map((cp) => `${cp.name} %`), "%", "Grade"]; rows = st.map((s) => { const ss = sc[s.id] || {}, p = termPct(c, t, ss); return [s.no, `${s.last}, ${s.first}`, ...items.map(({ it }) => ss[it.id] ?? ""), ...c.terms[t].comps.map((cp) => { const v = compPct(cp, ss); return v === null ? "" : v.toFixed(1); }), p === null ? "" : p.toFixed(2), transmute(c, p)]; }); }
   if (kind === "attendance") { head = ["Student no.", "Name", "Present", "Late", "Absent", "Excused", "Absent %"]; rows = st.map((s) => { const a = attendanceOf(att, s.id); return [s.no, `${s.last}, ${s.first}`, a.P, a.L, a.A, a.E, a.absentPct.toFixed(0) + "%"]; }); }
   if (kind === "risk") { head = ["Student no.", "Name", "Midterm %", "Grade", "Absences", "Reason"]; rows = st.filter((s) => atRisk(c, "Midterm", sc[s.id], attendanceOf(att, s.id))).map((s) => { const p = termPct(c, "Midterm", sc[s.id]), a = attendanceOf(att, s.id); return [s.no, `${s.last}, ${s.first}`, p === null ? "" : p.toFixed(1), transmute(c, p), `${a.A} of ${a.total}`, [p !== null && !passing(c, p) ? "Failing" : "", a.absentPct > (c.absLimit ?? 20) ? "Absences" : ""].filter(Boolean).join(", ")]; }); }
   if (toCsv) {
@@ -469,11 +487,22 @@ function recalc(c, sid) {
   const a = document.querySelector(`[data-tp="${sid}"]`), g = document.querySelector(`[data-tg="${sid}"]`);
   if (a) a.textContent = tp === null ? "—" : tp.toFixed(1);
   if (g) { g.textContent = transmute(c, tp); g.style.color = tp !== null && !passing(c, tp) ? "var(--red)" : ""; }
-  if (term === "Finals") { const fp = finalPct(c, ss); const x = document.querySelector(`[data-fp="${sid}"]`), y = document.querySelector(`[data-fg="${sid}"]`); if (x) x.textContent = fp === null ? "—" : fp.toFixed(1); if (y) y.textContent = transmute(c, fp); }
+  if (term === lastTerm(c)) { const fp = finalPct(c, ss); const x = document.querySelector(`[data-fp="${sid}"]`), y = document.querySelector(`[data-fg="${sid}"]`); if (x) x.textContent = fp === null ? "—" : fp.toFixed(1); if (y) y.textContent = transmute(c, fp); }
 }
 document.addEventListener("change", async (e) => {
   const t = e.target;
   try {
+    if (t.id === "g_periods") {
+      if (!canEdit()) return render(true);
+      const c = byId("classes", t.dataset.id), periods = PERIOD_SETS[+t.value], terms = structuredClone(c.terms);
+      const base = terms[termsOf(c)[0]]?.comps || defaultComps(uid);
+      for (const p of periods) if (!terms[p]) terms[p] = { comps: base.map((cp) => ({ id: uid(), name: cp.name, w: cp.w, items: [] })) };
+      const eq = Math.round((100 / periods.length) * 100) / 100, pw = Object.fromEntries(periods.map((p, i) => [p, i === periods.length - 1 ? Math.round((100 - eq * (periods.length - 1)) * 100) / 100 : eq]));
+      await save("classes", { ...c, periods, terms, pw }, { sync: false });
+      if (!periods.includes(S.cls.term)) S.cls.term = periods.includes("Midterm") ? "Midterm" : periods[0];
+      await render(true);
+      return notify("ok", "Grading periods changed", `${periods.join(", ")}. Set how much each counts in the final grade, then press Save.`, 6000);
+    }
     if (t.dataset.task) { if (!canEdit()) { t.checked = !t.checked; return; } const x = byId("tasks", t.dataset.task); await save("tasks", { ...x, done: t.checked }); await render(true); return notify(t.checked ? "ok" : "info", t.checked ? "Task done" : "Task reopened", x.title, 2500); }
     if (t.dataset.chatlock) { if (!canEdit()) return; const x = byId("classes", t.dataset.chatlock); await save("classes", { ...x, chatLocked: t.checked }); afterChange(); return notify("ok", t.checked ? "Only you can post in the class chat" : "Students can post in the class chat"); }
     if (t.dataset.subscore) {

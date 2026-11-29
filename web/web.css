@@ -278,3 +278,5 @@ html,body{overscroll-behavior-y:contain}
 .ft{width:42px;height:42px;border-radius:10px;color:#fff;font-weight:700;font-size:11px;display:grid;place-items:center;flex:none;letter-spacing:.03em}
 .fn{flex:1;display:grid}.fn b{font-size:14.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fn small{color:var(--mute);font-size:12.5px}
 .subhead{margin:6px 2px -4px;font-size:16px}
+.asgfiles{margin-top:10px;padding:10px 12px;border-radius:12px;background:var(--panel)}
+.asgfiles .att{background:var(--card)}

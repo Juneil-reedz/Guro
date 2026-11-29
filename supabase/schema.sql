@@ -179,6 +179,10 @@ create table if not exists public.assignments (
   deleted boolean not null default false
 );
 
+-- Files the teacher attaches to an assignment, and the grading period it belongs to.
+alter table public.assignments add column if not exists files jsonb not null default '[]'::jsonb;
+alter table public.assignments add column if not exists term text not null default '';
+
 create table if not exists public.submissions (
   id uuid primary key default gen_random_uuid(),
   assignment_id uuid not null references public.assignments (id) on delete cascade,

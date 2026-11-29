@@ -157,7 +157,8 @@ function b64ToBlob(b64) {
 }
 const safeName = (n) => n.replace(/[^\w.\- ()]+/g, "_");
 
-async function pushPostFiles(post) {
+// Upload a post's or an assignment's files to the class materials once, and remember where they went.
+async function pushPostFiles(post, coll = "posts") {
   let changed = false;
   const files = [];
   for (const f of post.files || []) {
@@ -169,14 +170,14 @@ async function pushPostFiles(post) {
     files.push({ ...f, remote });
     changed = true;
   }
-  if (changed) await save("posts", { ...post, files }, { sync: false });
+  if (changed) await save(coll, { ...post, files }, { sync: false });
   return files;
 }
 
 const row = {
   classes: (c) => ({ id: c.id, code: c.code || "", title: c.title || "", section: c.section || "", schedule: `${days1(c.days)} ${hm(c.start)}–${hm(c.end)}`.trim(), room: c.room || "", color: c.color || "#24574b", term_label: c.termLabel || "", teacher_name: kv("account")?.name || "", join_code: c.joinCode, chat_locked: !!c.chatLocked, archived: !!(c.archived || c._deleted) }),
   students: (s) => ({ id: s.id, class_id: s.classId, student_no: s.no, name: `${s.first} ${s.last}`.trim(), removed: !!s._deleted }),
-  assignments: (a) => ({ id: a.id, class_id: a.classId, title: a.title, instructions: a.instructions || "", due_at: a.due ? new Date(a.due).toISOString() : null, max_score: +a.max || 100, deleted: !!a._deleted }),
+  assignments: (a) => ({ id: a.id, class_id: a.classId, title: a.title, instructions: a.instructions || "", due_at: a.due ? new Date(a.due).toISOString() : null, max_score: +a.max || 100, term: a.term || "", files: (a.files || []).filter((f) => f.remote).map((f) => ({ name: f.name, size: f.size, path: f.remote })), deleted: !!a._deleted }),
 };
 
 async function push() {
@@ -189,6 +190,7 @@ async function push() {
   for (const coll of ORDER) {
     const docs = by[coll];
     if (!docs?.length) continue;
+    if (coll === "assignments") for (const a of docs) if (!a._deleted && (a.files || []).some((f) => !f.remote)) a.files = await pushPostFiles(a, "assignments");
     if (coll === "classes" || coll === "students" || coll === "assignments") {
       const { error } = await sb.from(coll === "students" ? "roster" : coll).upsert(docs.map(row[coll]));
       if (error) throw error;

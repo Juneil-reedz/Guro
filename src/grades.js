@@ -2,6 +2,18 @@
 
 export const DEFAULT_TRANS = [[97, "1.00"], [94, "1.25"], [91, "1.50"], [88, "1.75"], [85, "2.00"], [82, "2.25"], [79, "2.50"], [76, "2.75"], [75, "3.00"], [0, "5.00"]];
 export const TERMS = ["Midterm", "Finals"];
+// Grading periods a class can use. Older classes without a choice use Midterm and Finals.
+export const PERIOD_SETS = [["Midterm", "Finals"], ["Prelim", "Midterm", "Finals"], ["Prelim", "Midterm", "Semi-final", "Finals"]];
+export const termsOf = (cls) => (cls?.periods?.length ? cls.periods : TERMS);
+export const lastTerm = (cls) => termsOf(cls)[termsOf(cls).length - 1];
+/** How much each period counts in the final grade, in percent. */
+export function periodWeights(cls) {
+  const ts = termsOf(cls);
+  if (cls?.pw && ts.every((t) => cls.pw[t] !== undefined && cls.pw[t] !== null)) return cls.pw;
+  if (ts.length === 2) return { [ts[0]]: cls?.midW ?? 50, [ts[1]]: 100 - (cls?.midW ?? 50) };
+  const eq = Math.round((100 / ts.length) * 100) / 100;
+  return Object.fromEntries(ts.map((t) => [t, eq]));
+}
 
 export function defaultComps(uid) {
   return [
@@ -42,13 +54,16 @@ export function transmute(cls, pct) {
   return row ? row[1] : table[table.length - 1][1];
 }
 
-/** Final grade: midterm and finals percentages combined, then transmuted. */
+/** Final grade: every period's percentage weighted together, then transmuted. Empty until all periods have scores. */
 export function finalPct(cls, sc) {
-  const m = termPct(cls, "Midterm", sc), f = termPct(cls, "Finals", sc);
-  if (m === null) return null;
-  if (f === null) return null;
-  const mw = (cls.midW ?? 50) / 100;
-  return m * mw + f * (1 - mw);
+  const w = periodWeights(cls);
+  let sum = 0, tw = 0;
+  for (const t of termsOf(cls)) {
+    const p = termPct(cls, t, sc);
+    if (p === null) return null;
+    sum += p * (+w[t] || 0); tw += +w[t] || 0;
+  }
+  return tw ? sum / tw : null;
 }
 
 export const passing = (cls, pct) => pct !== null && pct >= (cls.pass ?? 75);
@@ -80,9 +95,9 @@ export function snapshot(cls, term, sc, att) {
   }));
   const pct = termPct(cls, term, sc);
   const out = { term, pct, grade: transmute(cls, pct), pass: cls.pass ?? 75, comps, attendance: att };
-  if (term === "Finals") {
+  if (term === lastTerm(cls)) {
     const fp = finalPct(cls, sc);
-    out.final = { pct: fp, grade: transmute(cls, fp), midW: cls.midW ?? 50 };
+    out.final = { pct: fp, grade: transmute(cls, fp), weights: periodWeights(cls) };
   }
   return out;
 }
