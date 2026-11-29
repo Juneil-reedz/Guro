@@ -27,7 +27,7 @@ Teacher app (Tauri + Rust + SQLite, offline)  ──sync──►  Supabase (Pos
 1. Supabase → SQL Editor → paste `supabase/schema.sql` → Run. (Running it again is safe.)
 2. Supabase → Authentication → Sign In / Providers → Email: turn off **Confirm email** (optional, makes sign-up instant).
 3. Vercel → import this repository. `vercel.json` builds the student website; the admin page is at `/admin`.
-4. GitHub → Settings → Secrets and variables → Actions → add `TAURI_SIGNING_PRIVATE_KEY` so installed copies update themselves.
+4. GitHub → Settings → Secrets and variables → Actions → add `TAURI_SIGNING_PRIVATE_KEY` so installed copies update themselves, and `WEB3FORMS_KEY` (from web3forms.com) to also get each feedback and payment request by email.
 
 The Supabase address and publishable key are in `src/shared/config.js` (the publishable key is meant to be public).
 

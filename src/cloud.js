@@ -115,6 +115,34 @@ export async function sendFeedback(kind, body, app) {
   if (!s.session) throw new Error("Sign in again to send this.");
   const { error } = await sb.from("feedback").insert({ sender: s.session.user.id, email: s.session.user.email, kind, body, app });
   if (error) throw error;
+  emailFeedback(kind, body, app, s.session.user.email);
+}
+
+// Also email it to the administrator through Web3Forms when the build has a key. It's already saved
+// on /admin, so a failed email is not an error for the teacher.
+const WEB3FORMS_KEY = import.meta.env.VITE_WEB3FORMS_KEY || "";
+async function emailFeedback(kind, body, app, email) {
+  if (!WEB3FORMS_KEY) return;
+  const a = kv("account") || {};
+  const who = [a.name, a.school].filter(Boolean).join(", ") || email;
+  try {
+    await fetch("https://api.web3forms.com/submit", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({
+        access_key: WEB3FORMS_KEY,
+        subject: kind === "Payment" ? `Guro payment from ${who}` : `Guro ${String(kind).toLowerCase()} from ${who}`,
+        from_name: "Guro",
+        email,
+        replyto: email,
+        Kind: kind,
+        Teacher: who,
+        Plan: a.plan === "trial" ? `Free trial until ${(a.trialEnds || "").slice(0, 10)}` : a.plan === "paid" ? `Paid until ${(a.paidUntil || "").slice(0, 10)}` : a.plan || "",
+        Version: app || "",
+        message: body,
+      }),
+    });
+  } catch { /* offline or blocked: it's still on /admin */ }
 }
 
 /* ---------- sync ---------- */
