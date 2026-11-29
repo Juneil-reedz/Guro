@@ -216,6 +216,28 @@ async function action(act, t, d, e) {
     }
     case "deny": { const s = byId("students", d.id); return confirmBox(`Turn away ${s.joinedEmail || "this account"}?`, `It won't get into the class as ${s.first} ${s.last}. If it was a mistake, the real student can join again with the class code and their student number.`, "Turn away", async () => { await disconnectStudent(s.id); await render(true); notify("ok", "Turned away", `${s.first} ${s.last}'s place is free again.`); }, true); }
     case "unjoin": { const s = byId("students", d.id); return confirmBox(`Disconnect ${s.first} ${s.last} from the student app?`, `The account ${s.joinedEmail || ""} loses access to this class right away: grades, work and messages. The right student can then join again with the class code and student number.`, "Disconnect", async () => { await disconnectStudent(s.id); await render(true); notify("ok", "Disconnected", `${s.first} ${s.last} can join again with the class code.`); }, true); }
+    case "tmsgmenu": return openMsgMenu(d.id, t);
+    case "treply": closeMenus(); S.msg.reply = byId("messages", d.id); S.msg.edit = null; await render(true); return $("msgin")?.focus();
+    case "cancelcompose": S.msg.reply = null; S.msg.edit = null; return render(true);
+    case "tcopy": { closeMenus(); try { await navigator.clipboard.writeText(byId("messages", d.id).body); notify("ok", "Copied"); } catch { notify("err", "Couldn't copy"); } return; }
+    case "tedit": { closeMenus(); S.msg.edit = d.id; S.msg.reply = null; await render(true); const i = $("msgin"); i?.focus(); i?.setSelectionRange(i.value.length, i.value.length); return; }
+    case "tdel": { closeMenus(); const m = byId("messages", d.id); return confirmBox("Delete this message?", m.fromTeacher ? "It's removed for everyone in this chat. They'll see \"This message was deleted\"." : `It's removed for everyone, including ${m.senderName || "the student"}. Use this for messages that don't belong in your class.`, "Delete for everyone", async () => { if (m.remote) await save("messages", { ...m, deleted: true, body: "Message deleted" }); else await remove("messages", m.id); await render(true); await syncNow(); await render(true); notify("ok", "Message deleted"); }, true); }
+    case "tfwd": {
+      closeMenus();
+      const m = byId("messages", d.id);
+      const targets = classes().flatMap((c) => [{ key: c.id + "|", label: `${c.code} · ${c.section} class chat`, c }, ...students(c.id).filter((x) => x.joined).map((x) => ({ key: c.id + "|" + x.id, label: `${x.first} ${x.last}`, c }))]);
+      return openM(`<div class="row between"><h2>Forward to…</h2><button class="btn sm" data-act="close">Close</button></div><div class="quote static"><span>${esc(m.body)}</span></div><input id="fwdq" placeholder="Search a class or student" autocomplete="off"><div class="fwdlist">${targets.map((x) => `<button class="thread" data-act="tfwdto" data-id="${m.id}" data-key="${x.key}" data-s="${esc((x.label + " " + x.c.code).toLowerCase())}"><div class="stu" style="--c:${x.c.color}"><div class="av">${x.key.endsWith("|") ? "👥" : esc(x.label.split(" ").map((w) => w[0]).join("").slice(0, 2))}</div></div><div><b>${esc(x.label)}</b><small>${esc(x.c.code)} · ${esc(x.c.title)}</small></div></button>`).join("")}</div>`, true);
+    }
+    case "tfwdto": {
+      const m = byId("messages", d.id), [cid, sid] = d.key.split("|"), acc = kv("account") || {};
+      await save("messages", { id: uid(), classId: cid, studentId: sid || null, body: m.body, fromTeacher: true, senderName: acc.name || "Teacher", createdAt: new Date().toISOString(), read: true, forwarded: true });
+      closeM(); S.msg.key = d.key; await render(true); await syncNow(); await render(true);
+      return notify("ok", "Forwarded");
+    }
+    case "tchatmenu": {
+      const th = V.threads().find((x) => x.key === S.msg.key); if (!th) return;
+      return confirmBox("Delete this chat?", `The messages are removed from your view on this computer. ${th.s ? `${th.s.first} ${th.s.last} still sees them` : "Students still see them"}, and new messages still show here.`, "Delete chat", async () => { const c = kv("clearedChats", {}) || {}; c[S.msg.key] = new Date().toISOString(); await kvSet("clearedChats", c); await render(true); notify("ok", "Chat deleted", "Only from your view."); }, true);
+    }
     case "msgstudent": { const s = byId("students", d.id); closeM(); S.msg.key = s.classId + "|" + s.id; location.hash = "messages"; return render(); }
 
     /* ---------- class record ---------- */
@@ -283,7 +305,7 @@ async function action(act, t, d, e) {
       return SYNC.state === "ok" ? notify("ok", "Posted to the class", "Students see it on the student app.") : notify("info", "Saved. It posts when you're online", "Students will see it after the next sync.");
     }
     case "delpost": return confirmBox("Delete this post?", "Students won't see it anymore.", "Delete", async () => { await remove("posts", d.id); afterChange(); await render(true); notify("ok", "Post deleted"); }, true);
-    case "openpostfile": { const p = byId("posts", d.id), f = p.files[+d.i]; if (f.path && (await openPath(f.path).catch(() => false))) return; if (f.remote) return openUrl(await fileUrl("materials", f.remote)); return notify("err", "That file isn't on this computer"); }
+    case "openpostfile": { const p = byId("posts", d.id), f = p.files[+d.i]; if (f.path && (await openPath(f.path).catch(() => false))) return; if (f.remote) return busy(t, "Opening", async () => openPath((await downloadTo("materials", f.remote, "files/shared", f.name)).path)); return notify("err", "That file isn't on this computer"); }
     case "copyinvite": { const x = byId("classes", d.id); const msg = `Join ${x.code} (${x.section}) on Guro to see announcements, your grades and to hand in work:\n1. Open ${STUDENT_SITE}\n2. Create an account\n3. Enter the class code ${x.joinCode.slice(0, 3)}-${x.joinCode.slice(3)} and your student number`; await navigator.clipboard.writeText(msg); return notify("ok", "Invite message copied", "Paste it in your class group chat."); }
 
     /* ---------- assignments ---------- */
@@ -301,7 +323,7 @@ async function action(act, t, d, e) {
       await render(true); await syncNow(); await render(true);
       return notify("ok", `${add.length} file${add.length > 1 ? "s" : ""} attached`, SYNC.state === "ok" ? "Students can download them with the assignment." : "Students will see them after the next sync.");
     }
-    case "openasgfile": { const a = byId("assignments", d.id), f = a.files[+d.i]; return busy(t, "Opening", async () => (f.path ? openPath(f.path) : openUrl(await fileUrl("materials", f.remote)))); }
+    case "openasgfile": { const a = byId("assignments", d.id), f = a.files[+d.i]; return busy(t, "Opening", async () => (f.path ? openPath(f.path) : openPath((await downloadTo("materials", f.remote, "files/shared", f.name)).path))); }
     case "saveasg": {
       const title = val("a_title"), max = parseFloat(val("a_max"));
       if (!title) return flag("a_title", "Give the assignment a title");
@@ -322,7 +344,7 @@ async function action(act, t, d, e) {
       return notify("ok", "Assignment created", SYNC.state === "ok" ? "Students can now hand in their work on the student app." : "Students will see it after the next sync.");
     }
     case "delasg": return confirmBox("Delete this assignment?", "Students won't see it anymore. Scores already in the class record stay.", "Delete", async () => { await remove("assignments", d.id); afterChange(); await render(true); notify("ok", "Assignment deleted"); }, true);
-    case "openwork": { const x = byId("submissions", d.id), f = x.files[+d.i]; if (!x.seen) await save("submissions", { ...x, seen: true }, { sync: false }); return busy(t, "Opening", async () => openUrl(await fileUrl("work", f.path))); }
+    case "openwork": { const x = byId("submissions", d.id), f = x.files[+d.i]; if (!x.seen) await save("submissions", { ...x, seen: true }, { sync: false }); return busy(t, "Opening", async () => { const r = await downloadTo("work", f.path, `files/work/${x.assignmentId}`, `${(byId("students", x.studentId)?.last || "student").replace(/\W+/g, "")}-${f.name}`); await openPath(r.path); }); }
     case "downloadall": return busy(t, "Downloading", async () => {
       const a = byId("assignments", d.id), subs = all("submissions").filter((x) => x.assignmentId === d.id);
       let n = 0;
@@ -401,9 +423,16 @@ async function action(act, t, d, e) {
     case "send": {
       const body = val("msgin");
       if (!body) return;
+      if (S.msg.edit) {
+        const m = byId("messages", S.msg.edit); S.msg.edit = null;
+        if (m && m.body !== body) await save("messages", { ...m, body, editedAt: new Date().toISOString(), editPending: !!m.remote });
+        await render(true); await syncNow(); await render(true);
+        return notify("ok", "Message edited");
+      }
       const [cid, sid] = S.msg.key.split("|");
       const acc = kv("account") || {};
-      await save("messages", { id: uid(), classId: cid, studentId: sid || null, body, fromTeacher: true, senderName: acc.name || "Teacher", createdAt: new Date().toISOString(), read: true });
+      const rp = S.msg.reply; S.msg.reply = null;
+      await save("messages", { id: uid(), classId: cid, studentId: sid || null, body, fromTeacher: true, senderName: acc.name || "Teacher", createdAt: new Date().toISOString(), read: true, replyTo: rp?.id || null, replyName: rp ? rp.senderName || "" : "", replyBody: rp ? rp.body.slice(0, 200) : "" });
       await render(true);
       $("msgin")?.focus();
       await syncNow(); await render(true); $("msgin")?.focus();
@@ -588,6 +617,44 @@ async function installUpdate(btn) {
     await relaunch();
   } catch (e) { btn.disabled = false; fail(e, "The update didn't finish"); }
 }
+
+/* ================= message options and swipe to reply ================= */
+function openMsgMenu(id, btn) {
+  closeMenus();
+  const m = byId("messages", id); if (!m) return;
+  const items = [["treply", "Reply", "reply"], ["tcopy", "Copy text", "copy"], ...(m.fromTeacher ? [["tedit", "Edit", "edit"]] : []), ["tfwd", "Forward", "forward"], ["tdel", "Delete", "trash"]];
+  const el = document.createElement("div");
+  el.className = "mmenu"; el.id = "mmenu";
+  el.innerHTML = items.map(([a, l, ic]) => `<button data-act="${a}" data-id="${id}" class="${a === "tdel" ? "danger" : ""}">${icon(ic)}${l}</button>`).join("");
+  document.body.appendChild(el);
+  const r = btn.getBoundingClientRect(), w = 200, h = el.offsetHeight;
+  el.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left - (m.fromTeacher ? w - r.width : 0))) + "px";
+  el.style.top = (r.bottom + h + 8 > innerHeight ? r.top - h - 6 : r.bottom + 6) + "px";
+}
+const closeMenus = () => $("mmenu")?.remove();
+document.addEventListener("click", (e) => {
+  if (!e.target.closest("#mmenu,[data-act=tmsgmenu]")) closeMenus();
+  const j = e.target.closest("[data-jump]");
+  if (j?.dataset.jump) { const el = document.querySelector(`[data-mid="${j.dataset.jump}"]`); if (el) { el.scrollIntoView({ block: "center", behavior: "smooth" }); el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 1200); } }
+}, true);
+document.addEventListener("input", (e) => { if (e.target.id === "fwdq") { const q = e.target.value.trim().toLowerCase(); document.querySelectorAll(".fwdlist [data-s]").forEach((b) => (b.hidden = !!q && !b.dataset.s.includes(q))); } });
+const SW = { row: null, x0: 0, y0: 0, dx: 0, on: false };
+document.addEventListener("pointerdown", (e) => { const row = e.target.closest(".chat .mrow:not(.gone)"); if (!row || e.target.closest("button,a") || e.button !== 0) return; Object.assign(SW, { row, x0: e.clientX, y0: e.clientY, dx: 0, on: false }); });
+document.addEventListener("pointermove", (e) => {
+  if (!SW.row) return;
+  const dx = e.clientX - SW.x0, dy = e.clientY - SW.y0;
+  if (!SW.on) { if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) { SW.row = null; return; } if (dx > 10 && dx > Math.abs(dy)) SW.on = true; else return; }
+  SW.dx = Math.max(0, Math.min(dx, 90)); SW.row.style.transform = `translateX(${SW.dx}px)`; SW.row.classList.toggle("swiping", SW.dx > 55);
+});
+const endSwipe = async () => {
+  if (!SW.row) return;
+  const row = SW.row, go = SW.on && SW.dx > 55;
+  row.style.transition = "transform .2s"; row.style.transform = ""; row.classList.remove("swiping"); setTimeout(() => (row.style.transition = ""), 220);
+  SW.row = null;
+  if (go) { S.msg.reply = byId("messages", row.dataset.mid); S.msg.edit = null; await render(true); $("msgin")?.focus(); }
+};
+document.addEventListener("pointerup", endSwipe);
+document.addEventListener("pointercancel", endSwipe);
 
 /* ================= sign in / create account ================= */
 function showWelcome() {

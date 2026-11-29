@@ -206,10 +206,22 @@ async function push() {
         if (error) throw error;
       }
     } else if (coll === "messages") {
-      const mine = docs.filter((m) => m.fromTeacher && !m._deleted);
-      if (mine.length) {
-        const { error } = await sb.from("messages").upsert(mine.map((m) => ({ id: m.id, class_id: m.classId, roster_id: m.studentId || null, sender_name: m.senderName || "", body: m.body })), { ignoreDuplicates: true });
+      // New messages from the teacher, then edits and deletes of messages already sent.
+      const fresh = docs.filter((m) => m.fromTeacher && !m._deleted && !m.remote && !m.deleted);
+      if (fresh.length) {
+        const { error } = await sb.from("messages").upsert(fresh.map((m) => ({ id: m.id, class_id: m.classId, roster_id: m.studentId || null, sender_name: m.senderName || "", body: m.body, reply_to: m.replyTo || null, forwarded: !!m.forwarded })), { ignoreDuplicates: true });
         if (error) throw error;
+        await saveMany("messages", fresh.map((m) => ({ ...m, remote: true })), { sync: false });
+      }
+      for (const m of docs.filter((m) => m.remote && m.deleted && !m.deletedSent)) {
+        const { error } = await sb.from("messages").update({ deleted: true }).eq("id", m.id);
+        if (error && !/deleted/i.test(error.message)) throw error;
+        await save("messages", { ...m, deletedSent: true }, { sync: false });
+      }
+      for (const m of docs.filter((m) => m.remote && m.fromTeacher && !m.deleted && m.editPending)) {
+        const { error } = await sb.from("messages").update({ body: m.body }).eq("id", m.id);
+        if (error) throw error;
+        await save("messages", { ...m, editPending: false }, { sync: false });
       }
       for (const m of docs.filter((m) => m._deleted)) await sb.from("messages").delete().eq("id", m.id);
     }
@@ -269,11 +281,18 @@ async function pull() {
     if (changed.length) await saveMany("students", changed, { sync: false });
   }
   // New messages.
-  const { data: msgs, error: e2 } = await sb.from("messages").select("*").in("class_id", ids).gt("created_at", cur.messages || "1970-01-01").order("created_at").limit(1000);
+  // New, edited and deleted messages since the last check.
+  const { data: msgs, error: e2 } = await sb.from("messages").select("*").in("class_id", ids).gt("updated_at", cur.msgs2 || "1970-01-01").order("updated_at").limit(1000);
   if (e2) throw e2;
-  const fresh = (msgs || []).filter((m) => !byId("messages", m.id)).map((m) => ({ id: m.id, classId: m.class_id, studentId: m.roster_id, body: m.body, fromTeacher: m.from_teacher, senderName: m.sender_name, createdAt: m.created_at, read: m.from_teacher }));
-  if (fresh.length) await saveMany("messages", fresh, { sync: false });
-  if (msgs?.length) cur.messages = msgs[msgs.length - 1].created_at;
+  const fresh = [], changed = [];
+  for (const m of msgs || []) {
+    const old = byId("messages", m.id);
+    if (old && (old.editPending || (old.deleted && !old.deletedSent))) continue; // a change made here that hasn't been sent yet wins
+    const doc = { ...(old || {}), id: m.id, classId: m.class_id, studentId: m.roster_id, body: m.body, fromTeacher: m.from_teacher, senderName: m.sender_name, createdAt: m.created_at, replyTo: m.reply_to, replyName: m.reply_name, replyBody: m.reply_body, editedAt: m.edited_at, deleted: m.deleted, forwarded: m.forwarded, remote: true, read: old ? old.read : m.from_teacher };
+    if (!old) fresh.push(doc); else if (old.body !== m.body || !!old.deleted !== !!m.deleted || old.editedAt !== m.edited_at || !old.remote) changed.push(doc);
+  }
+  if (fresh.length || changed.length) await saveMany("messages", [...fresh, ...changed], { sync: false });
+  if (msgs?.length) cur.msgs2 = msgs[msgs.length - 1].updated_at;
   // Work handed in.
   const { data: subs, error: e3 } = await sb.from("submissions").select("*").in("class_id", ids).gt("updated_at", cur.submissions || "1970-01-01").order("updated_at").limit(1000);
   if (e3) throw e3;

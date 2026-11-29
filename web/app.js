@@ -27,7 +27,14 @@ const IC = {
   file: '<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/>',
   materials: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   back: '<path d="M15 5l-7 7 7 7"/>',
+  download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  dots: '<circle cx="5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="19" cy="12" r="1.6" fill="currentColor"/>',
+  reply: '<path d="M10 7 4 12l6 5"/><path d="M4 12h10a6 6 0 0 1 6 6v1"/>',
+  forward: '<path d="M14 7l6 5-6 5"/><path d="M20 12H10a6 6 0 0 0-6 6v1"/>',
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>',
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13 7 4 4"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
 };
 const svg = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${IC[k]}</svg>`;
 
@@ -49,7 +56,7 @@ async function busy(btn, label, fn) {
 
 /* ---------- state ---------- */
 // Screens: #classes, #news, #profile, and #class/<id>/<grades|work|chat> for one class's room.
-const St = { user: null, tab: "classes", room: null, rtab: "grades", chat: "teacher", feed: "all", q: "", wq: "", wf: "all", photos: {}, roster: [], pending: [], classes: [], posts: [], asg: [], subs: [], grades: [], msgs: [], profile: null, channel: null };
+const St = { user: null, tab: "classes", room: null, rtab: "grades", chat: "teacher", feed: "all", dl: "up", q: "", wq: "", wf: "all", photos: {}, reply: null, edit: null, roster: [], pending: [], classes: [], posts: [], asg: [], subs: [], grades: [], msgs: [], profile: null, channel: null };
 const myRoster = (cid) => St.roster.find((r) => r.class_id === cid);
 const clsOf = (id) => St.classes.find((c) => c.id === id);
 const seenKey = (cid) => `guro-seen-${St.user.id}-${cid}`;
@@ -57,7 +64,7 @@ const unreadOf = (cid) => {
   const seen = +(localStorage.getItem(seenKey(cid)) || 0), r = myRoster(cid);
   return St.msgs.filter((m) => m.class_id === cid && m.sender !== St.user.id && (!m.roster_id || m.roster_id === r?.id) && new Date(m.created_at).getTime() > seen).length;
 };
-const dueList = () => St.asg.filter((a) => !a.deleted && !St.subs.some((s) => s.assignment_id === a.id) && (!a.due_at || new Date(a.due_at) > new Date(Date.now() - 3 * 86400000)));
+const dueList = () => St.asg.filter((a) => !a.deleted && !St.subs.some((s) => s.assignment_id === a.id) && (!a.due_at || new Date(a.due_at) > new Date(Date.now() - 3 * 86400000))).sort((a, b) => (a.due_at || "9").localeCompare(b.due_at || "9"));
 const PERIOD_ORDER = ["Prelim", "Midterm", "Semi-final", "Finals"];
 const periodIdx = (t) => { const i = PERIOD_ORDER.indexOf(t); return i < 0 ? 9 : i; };
 const latestGrade = (cid) => { const r = myRoster(cid), gs = St.grades.filter((g) => g.roster_id === r?.id).sort((a, b) => periodIdx(b.term) - periodIdx(a.term)); return gs.find((g) => g.data?.final) || gs[0]; };
@@ -96,6 +103,11 @@ async function loadAll() {
 function listen(ids) {
   if (St.channel) sb.removeChannel(St.channel);
   St.channel = sb.channel("guro-msgs");
+  for (const id of ids) St.channel.on("postgres_changes", { event: "UPDATE", schema: "public", table: "messages", filter: `class_id=eq.${id}` }, ({ new: m }) => {
+    if (!St.msgs.some((x) => x.id === m.id)) return;
+    St.msgs = St.msgs.map((x) => (x.id === m.id ? { ...x, ...m } : x));
+    if (St.room === m.class_id && St.rtab === "chat") render();
+  });
   for (const id of ids) St.channel.on("postgres_changes", { event: "INSERT", schema: "public", table: "messages", filter: `class_id=eq.${id}` }, ({ new: m }) => {
     if (St.msgs.some((x) => x.id === m.id)) return;
     St.msgs.push(m);
@@ -115,6 +127,7 @@ function classes() {
   return `<section class="welcome"><div><div class="hi">Hi, ${esc(first)}!</div><h1>${nothing ? "Let's join your first class" : `You have ${St.classes.length} class${St.classes.length === 1 ? "" : "es"}`}</h1>
     <p>${nothing ? "Ask your teacher for the class code, then enter it with your student number." : due.length ? `Next to hand in: <b>${esc(due[0].title)}</b>${due[0].due_at ? `, due ${fmt(due[0].due_at, { weekday: "short", month: "short", day: "numeric" })}` : ""}` : "You're all caught up. Nice work!"}</p></div>
     ${nothing ? "" : `<div class="stats"><a href="#classes" class="stat"><b>${due.length}</b><span>to hand in</span></a><a href="#news" class="stat"><b>${St.posts.length}</b><span>new posts</span></a><span class="stat ${unread ? "hot" : ""}"><b>${unread}</b><span>new messages</span></span></div>`}</section>
+  ${(() => { const soon = dueSoon().sort((a, b) => a.due - b.due); return soon.length ? `<a class="duesoon" href="#news">${svg("clock")}<span><b>Due soon:</b> ${soon.slice(0, 2).map((x) => `${esc(x.a.title)} (${esc(x.c.code)}, ${relDue(x.due)})`).join(" · ")}${soon.length > 2 ? ` and ${soon.length - 2} more` : ""}</span></a>` : ""; })()}
   ${nothing ? joinCard() : `<div class="sechead"><h2>My classes</h2><button class="btn sm" data-act="refresh">${svg("refresh")}Refresh</button></div>
   ${St.classes.length + St.pending.length > 1 ? searchBox("csearch", St.q, "Search classes or teachers") : ""}
   <div class="cgrid">${St.classes.map(classCard).join("")}${St.pending.map(pendingCard).join("")}<button class="ccard add" data-act="joinform"><span class="plus">+</span><b>Join a class</b><span class="small mute">Use the code from your teacher</span></button></div><p class="card empty nomatch" id="cnone" hidden>No class matches your search.</p>`}`;
@@ -138,14 +151,48 @@ function joinCard() {
 }
 const joinFields = () => `<div class="form"><label>Class code<input id="j_code" placeholder="e.g. 7KQ-24M" autocapitalize="characters" autocomplete="off"></label><label>Your student number<input id="j_no" placeholder="e.g. 2026-00123" autocomplete="off"></label><button class="btn pri wide" data-act="join">Join class</button></div>`;
 
+/* ---------- deadlines ---------- */
+// Every assignment with a due date, with where the student stands on it.
+function deadlines() {
+  const now = Date.now();
+  return St.asg.filter((a) => !a.deleted && a.due_at && clsOf(a.class_id)).map((a) => {
+    const r = myRoster(a.class_id), s = St.subs.find((x) => x.assignment_id === a.id && x.roster_id === r?.id), due = new Date(a.due_at).getTime();
+    const st = s ? (s.score !== null && s.score !== undefined ? "graded" : s.submitted_at && new Date(s.submitted_at).getTime() > due ? "late" : "done") : due < now ? "missed" : "open";
+    return { a, s, due, st, c: clsOf(a.class_id) };
+  });
+}
+const DAY = 86400000;
+function relDue(due) {
+  const d = due - Date.now(), abs = Math.abs(d), h = Math.round(abs / 3600000), dd = Math.round(abs / DAY);
+  const t = abs < 3600000 ? `${Math.max(1, Math.round(abs / 60000))} min` : abs < DAY ? `${h} hour${h === 1 ? "" : "s"}` : `${dd} day${dd === 1 ? "" : "s"}`;
+  return d >= 0 ? `in ${t}` : `${t} ago`;
+}
+const dueSoon = () => deadlines().filter((x) => x.st === "open" && x.due - Date.now() < 2 * DAY);
+function dlRow(x, hist) {
+  const pill = { open: x.due - Date.now() < DAY ? ["warn", "Due " + relDue(x.due)] : ["", "Due " + relDue(x.due)], missed: ["bad", hist ? "Missed" : "Overdue"], done: ["ok", "Handed in"], late: ["warn", "Handed in late"], graded: ["ok", `${x.s?.score}/${x.a.max_score}`] }[x.st];
+  return `<a class="dlrow" href="#class/${x.c.id}/work" style="--c:${esc(x.c.color || "#24574b")}"><span class="dldate"><b>${new Date(x.due).getDate()}</b><small>${fmt(x.a.due_at, { month: "short" })}</small></span><span class="fn"><b>${esc(x.a.title)}</b><small>${esc(x.c.code)} · ${fmt(x.a.due_at, { weekday: "short", hour: "numeric", minute: "2-digit" })}</small></span><span class="pill ${pill[0]}">${pill[1]}</span></a>`;
+}
+function deadlinesCard() {
+  const all = deadlines(), now = Date.now();
+  const up = all.filter((x) => (x.st === "open" || (x.st === "missed" && now - x.due < 7 * DAY))).sort((a, b) => a.due - b.due);
+  const hist = all.filter((x) => x.st !== "open" && !(x.st === "missed" && now - x.due < 7 * DAY)).sort((a, b) => b.due - a.due);
+  const groups = [["Overdue", (x) => x.st === "missed"], ["Today", (x) => x.st === "open" && new Date(x.due).toDateString() === new Date().toDateString()], ["Tomorrow", (x) => x.st === "open" && new Date(x.due).toDateString() === new Date(now + DAY).toDateString()], ["This week", (x) => x.st === "open" && x.due - now < 7 * DAY], ["Later", () => true]];
+  const used = new Set();
+  const grouped = groups.map(([label, f]) => { const items = up.filter((x) => !used.has(x) && f(x)); items.forEach((x) => used.add(x)); return items.length ? `<div class="dlgroup ${label === "Overdue" ? "bad" : ""}">${label}</div>${items.map((x) => dlRow(x)).join("")}` : ""; }).join("");
+  const done = hist.filter((x) => x.st !== "missed").length;
+  return `<section class="card dlcard"><div class="row between nowrap"><h2>${svg("clock")}Deadlines</h2><div class="seg mini2"><button data-dl="up" class="${St.dl === "up" ? "on" : ""}">Upcoming${up.length ? ` <span class="n">${up.length}</span>` : ""}</button><button data-dl="hist" class="${St.dl === "hist" ? "on" : ""}">History</button></div></div>
+    ${St.dl === "up" ? (grouped || `<p class="small mute dlempty">Nothing due. Deadlines from all your classes show up here by themselves.</p>`)
+      : hist.length ? `<p class="small mute" style="margin-top:6px">${done} of ${hist.length} handed in.</p>${hist.map((x) => dlRow(x, true)).join("")}` : `<p class="small mute dlempty">Past deadlines show here, with what you handed in.</p>`}</section>`;
+}
+
 function news() {
   const list = St.posts.filter((p) => St.feed === "all" || p.class_id === St.feed);
-  return `<div class="sechead"><h2>Announcements</h2></div>
+  return `<div class="sechead"><h2>Announcements</h2></div>${St.classes.length ? deadlinesCard() : ""}<h3 class="subhead">Posts from your teachers</h3>
   ${St.classes.length > 1 ? `<div class="chips"><button data-feed="all" class="${St.feed === "all" ? "on" : ""}">All classes</button>${St.classes.map((c) => `<button data-feed="${c.id}" class="${St.feed === c.id ? "on" : ""}" style="--c:${esc(c.color)}">${esc(c.code)}</button>`).join("")}</div>` : ""}
   ${list.map((p) => { const c = clsOf(p.class_id) || {}; return `<article class="card post" style="--c:${esc(c.color || "#24574b")}">
     <div class="phead">${avatar("", c.teacher_name, "sm")}<div><b>${esc(c.teacher_name || "Your teacher")}</b><div class="small mute"><a class="ctag" href="#class/${c.id}/materials">${esc(c.code)}</a> · ${fmt(p.created_at, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</div></div></div>
     <h3>${esc(p.title)}</h3>${p.body ? `<p class="pbody">${esc(p.body)}</p>` : ""}
-    ${(p.files || []).length ? `<div class="files">${p.files.map((f) => `<button class="att" data-mat="${esc(f.path)}">${svg("file")}<span>${esc(f.name)}</span></button>`).join("")}</div>` : ""}</article>`; }).join("") || `<div class="card empty">${St.classes.length ? "No announcements yet. Your teachers' posts show up here." : "Join a class to see announcements from your teacher."}</div>`}`;
+    ${(p.files || []).length ? `<div class="files">${p.files.map((f) => `<button class="att" data-mat="${esc(f.path)}" data-name="${esc(f.name)}">${svg("file")}<span>${esc(f.name)}</span></button>`).join("")}</div>` : ""}</article>`; }).join("") || `<div class="card empty">${St.classes.length ? "No announcements yet. Your teachers' posts show up here." : "Join a class to see announcements from your teacher."}</div>`}`;
 }
 
 function profile() {
@@ -154,6 +201,7 @@ function profile() {
     <h2>${esc(name)}</h2><div class="small mute">${esc(St.user.email)}</div>
     <div class="row center"><label class="btn sm">${svg("camera")}${p.avatar ? "Change photo" : "Add a photo"}<input type="file" accept="image/*" data-photo="1" hidden></label>${p.avatar ? '<button class="btn sm" data-act="rmphoto">Remove</button>' : ""}</div>
     <p class="small mute">Your teachers and classmates see your photo, so they know it's really you.</p></section>
+  ${progressCard()}
   <section class="card"><h3>Your name</h3><p class="small mute">How your name shows on Guro.</p><div class="row nowrap"><input id="pname" value="${esc(p.display_name || "")}" placeholder="${esc(St.roster[0]?.name || "Your full name")}" maxlength="120"><button class="btn pri" data-act="savename">Save</button></div></section>
   <section class="card"><h3>Your classes</h3>${St.classes.length || St.pending.length ? `<div class="mini">${St.classes.map((c) => `<a href="#class/${c.id}/grades" style="--c:${esc(c.color)}"><b>${esc(c.code)}</b><span>${esc(c.title)}</span><small>No. ${esc(myRoster(c.id)?.student_no || "")}</small></a>`).join("")}${St.pending.map((x) => `<div style="--c:var(--chalk)"><b>${esc(x.code)}</b><span>${esc(x.title)}</span><small>Waiting for approval</small></div>`).join("")}</div>` : '<p class="small mute">You haven\'t joined a class yet.</p>'}
     <button class="btn sm" data-act="joinform" style="margin-top:12px">+ Join a class</button></section>
@@ -162,6 +210,31 @@ function profile() {
     <div class="setrow"><span>Password</span><button class="btn sm" data-act="pwform">Change</button></div>
     <div class="setrow"><span>Guro shows only your own grades and work.</span></div></section>
   <button class="btn wide out" data-act="signout">Sign out</button>`;
+}
+
+/* ---------- my progress (profile) ---------- */
+function progressCard() {
+  if (!St.classes.length) return "";
+  const rows = St.classes.map((c) => {
+    const r = myRoster(c.id), gs = St.grades.filter((g) => g.roster_id === r?.id).sort((a, b) => periodIdx(a.term) - periodIdx(b.term));
+    const last = gs[gs.length - 1]?.data, fin = gs.find((g) => g.data?.final?.pct != null)?.data.final;
+    const pct = fin?.pct ?? last?.pct ?? null, grade = fin?.grade ?? last?.grade ?? null, pass = last?.pass ?? 75;
+    const att = last?.attendance, attPct = att?.total ? ((att.P + att.L + att.E) / att.total) * 100 : null;
+    const ds = deadlines().filter((x) => x.c.id === c.id && x.st !== "open"), handed = ds.filter((x) => x.st !== "missed").length, onTime = ds.filter((x) => x.st === "done" || x.st === "graded").length;
+    return { c, gs, pct, grade, pass, attPct, due: ds.length, handed, onTime };
+  });
+  const avg = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+  const gAvg = avg(rows.filter((x) => x.pct !== null).map((x) => x.pct)), aAvg = avg(rows.filter((x) => x.attPct !== null).map((x) => x.attPct));
+  const due = rows.reduce((n, x) => n + x.due, 0), handed = rows.reduce((n, x) => n + x.handed, 0), onTime = rows.reduce((n, x) => n + x.onTime, 0);
+  const tile = (v, l, sub) => `<div class="ptile"><b>${v}</b><span>${l}</span>${sub ? `<small>${sub}</small>` : ""}</div>`;
+  const pctTxt = (v) => (v === null ? "—" : Math.round(v) + "%");
+  return `<section class="card prog"><h3>${svg("grades")}My progress</h3><p class="small mute">From the grades your teachers published and the work you handed in.</p>
+    <div class="ptiles">${tile(pctTxt(gAvg), "Average grade", rows.filter((x) => x.pct !== null).length + " of " + rows.length + " classes graded")}${tile(due ? `${handed}/${due}` : "—", "Work handed in", due ? `${Math.round((onTime / due) * 100)}% on time` : "No deadlines yet")}${tile(pctTxt(aAvg), "Attendance", "Present, late or excused")}</div>
+    <div class="pbars" role="table" aria-label="Grade in each class">${rows.map((x) => `<a class="pbar" role="row" href="#class/${x.c.id}/grades" title="${esc(x.c.code)}: ${x.pct === null ? "no grade yet" : x.pct.toFixed(1) + "% (" + x.grade + ")"}${x.attPct !== null ? ", attendance " + Math.round(x.attPct) + "%" : ""}">
+      <span class="pl" role="cell"><b>${esc(x.c.code)}</b><small>${esc(x.gs.map((g) => `${g.term} ${g.data.pct === null ? "—" : Math.round(g.data.pct) + "%"}`).join(" → ") || "No grade published yet")}</small></span>
+      <span class="track" role="cell"><i style="width:${x.pct === null ? 0 : Math.max(2, Math.min(100, x.pct))}%"></i><em style="left:${x.pass}%" title="Passing ${x.pass}%"></em></span>
+      <span class="pv ${x.pct !== null && x.pct < x.pass ? "bad" : ""}" role="cell">${x.pct === null ? "—" : `${esc(x.grade)}<small>${Math.round(x.pct)}%${x.pct < x.pass ? " · below passing" : ""}</small>`}</span></a>`).join("")}</div>
+    <p class="small mute">The line on each bar is the passing mark. Tap a class to see the breakdown.</p></section>`;
 }
 
 /* ---------- a class's room ---------- */
@@ -191,8 +264,8 @@ function roomWork(c) {
   const count = (k) => all.filter((a) => k === "all" || stOf(a) === k).length;
   const list = all.filter((a) => St.wf === "all" || stOf(a) === St.wf);
   const head = all.length ? `${searchBox("wsearch", St.wq, "Search work in " + c.code)}<div class="chips">${[["all", "All"], ["todo", "To do"], ["in", "Handed in"], ["graded", "Graded"]].map(([k, l]) => `<button data-wf="${k}" class="${St.wf === k ? "on" : ""}">${l} <span class="n">${count(k)}</span></button>`).join("")}</div>` : "";
-  return head + list.map((a) => { const s = St.subs.find((x) => x.assignment_id === a.id && x.roster_id === r?.id); const late = a.due_at && new Date() > new Date(a.due_at); return `<div class="card wcard" data-s="${esc([a.title, a.instructions, a.term, ...(a.files || []).map((f) => f.name)].join(" ").toLowerCase())}"><div class="row between nowrap"><b>${esc(a.title)}</b>${s ? (s.score !== null ? `<span class="tag ok">${s.score}/${a.max_score}</span>` : '<span class="tag ok">Handed in</span>') : late ? '<span class="tag bad">Past due</span>' : '<span class="tag warn">To do</span>'}</div><div class="small mute" style="margin-top:4px">${a.term ? `<span class="pill">${esc(a.term)}</span> ` : ""}${a.due_at ? "Due " + fmt(a.due_at) + " · " : ""}${a.max_score} points</div>${a.instructions ? `<p class="small" style="margin-top:8px;white-space:pre-wrap">${esc(a.instructions)}</p>` : ""}${(a.files || []).length ? `<div class="asgfiles"><div class="small mute">From your teacher</div><div class="files">${a.files.map((f) => `<button class="att" data-mat="${esc(f.path)}">${svg("file")}<span>${esc(f.name)}</span></button>`).join("")}</div></div>` : ""}
-    ${s ? `<div class="files">${(s.files || []).map((f) => `<button class="att" data-work="${esc(f.path)}">${svg("file")}<span>${esc(f.name)}</span></button>`).join("")}</div>${s.feedback ? `<p class="small fb"><b>${esc(c.teacher_name || "Teacher")}:</b> ${esc(s.feedback)}</p>` : ""}${s.score === null ? `<label class="drop" style="margin-top:10px"><input type="file" data-up="${a.id}" multiple>Replace your work<span class="small">Up to ${MAX_FILE_MB} MB per file</span></label>` : ""}`
+  return head + list.map((a) => { const s = St.subs.find((x) => x.assignment_id === a.id && x.roster_id === r?.id); const late = a.due_at && new Date() > new Date(a.due_at); return `<div class="card wcard" data-s="${esc([a.title, a.instructions, a.term, ...(a.files || []).map((f) => f.name)].join(" ").toLowerCase())}"><div class="row between nowrap"><b>${esc(a.title)}</b>${s ? (s.score !== null ? `<span class="tag ok">${s.score}/${a.max_score}</span>` : '<span class="tag ok">Handed in</span>') : late ? '<span class="tag bad">Past due</span>' : '<span class="tag warn">To do</span>'}</div><div class="small mute" style="margin-top:4px">${a.term ? `<span class="pill">${esc(a.term)}</span> ` : ""}${a.due_at ? "Due " + fmt(a.due_at) + " · " : ""}${a.max_score} points</div>${a.instructions ? `<p class="small" style="margin-top:8px;white-space:pre-wrap">${esc(a.instructions)}</p>` : ""}${(a.files || []).length ? `<div class="asgfiles"><div class="small mute">From your teacher</div><div class="files">${a.files.map((f) => `<button class="att" data-mat="${esc(f.path)}" data-name="${esc(f.name)}">${svg("file")}<span>${esc(f.name)}</span></button>`).join("")}</div></div>` : ""}
+    ${s ? `<div class="files">${(s.files || []).map((f) => `<button class="att" data-work="${esc(f.path)}" data-name="${esc(f.name)}">${svg("file")}<span>${esc(f.name)}</span></button>`).join("")}</div>${s.feedback ? `<p class="small fb"><b>${esc(c.teacher_name || "Teacher")}:</b> ${esc(s.feedback)}</p>` : ""}${s.score === null ? `<label class="drop" style="margin-top:10px"><input type="file" data-up="${a.id}" multiple>Replace your work<span class="small">Up to ${MAX_FILE_MB} MB per file</span></label>` : ""}`
     : `<label class="drop" style="margin-top:12px"><input type="file" data-up="${a.id}" multiple><b>Tap to hand in your work</b><span class="small">PDF, Word, photos · up to ${MAX_FILE_MB} MB per file</span></label>`}</div>`; }).join("") || (all.length ? `<div class="card empty">${svg("work")}<p>Nothing here.</p></div>` : `<div class="card empty">${svg("work")}<p>No assignments in ${esc(c.code)} yet.</p></div>`) + '<p class="card empty nomatch" id="wnone" hidden>No work matches your search.</p>';
 }
 const searchBox = (id, v, ph) => `<label class="search">${svg("search")}<input id="${id}" type="search" value="${esc(v)}" placeholder="${esc(ph)}" autocomplete="off" enterkeyhint="search"></label>`;
@@ -214,23 +287,60 @@ function roomMaterials(c) {
   if (!posts.length && !files.length) return `<div class="card empty">${svg("materials")}<p>${esc(c.teacher_name || "Your teacher")} hasn't shared materials or announcements in ${esc(c.code)} yet.</p></div>`;
   const ext = (n) => (n.split(".").pop() || "").toLowerCase();
   const col = (e) => ({ pdf: "#c6402b", ppt: "#d9822b", pptx: "#d9822b", doc: "#2f6fd6", docx: "#2f6fd6", xls: "#1f7a4a", xlsx: "#1f7a4a", jpg: "#7a4bc2", jpeg: "#7a4bc2", png: "#7a4bc2" })[e] || "#646b66";
-  return (files.length ? `${files.length > 4 ? searchBox("msearch", "", "Search files in " + c.code) : ""}<div class="card"><h3>Files</h3><div class="flist">${files.map((f) => `<button class="frow mfile" data-mat="${esc(f.path)}" data-s="${esc((f.name + " " + f.from).toLowerCase())}"><span class="ft" style="background:${col(ext(f.name))}">${esc(ext(f.name).toUpperCase().slice(0, 4) || "FILE")}</span><span class="fn"><b>${esc(f.name)}</b><small>${esc(f.from)} · ${fmt(f.when, { month: "short", day: "numeric" })}</small></span>${svg("file")}</button>`).join("")}</div><p class="small mute nomatch" id="mnone" hidden>No file matches your search.</p></div>` : "")
-    + (posts.length ? `<h3 class="subhead">Announcements</h3>` : "") + posts.map((p) => `<article class="card post" style="--c:${esc(c.color || "#24574b")}"><div class="small mute">${fmt(p.created_at, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</div><h3>${esc(p.title)}</h3>${p.body ? `<p class="pbody">${esc(p.body)}</p>` : ""}${(p.files || []).length ? `<div class="files">${p.files.map((f) => `<button class="att" data-mat="${esc(f.path)}">${svg("file")}<span>${esc(f.name)}</span></button>`).join("")}</div>` : ""}</article>`).join("");
+  return (files.length ? `${files.length > 4 ? searchBox("msearch", "", "Search files in " + c.code) : ""}<div class="card"><h3>Files</h3><div class="flist">${files.map((f) => `<button class="frow mfile" data-mat="${esc(f.path)}" data-name="${esc(f.name)}" data-s="${esc((f.name + " " + f.from).toLowerCase())}"><span class="ft" style="background:${col(ext(f.name))}">${esc(ext(f.name).toUpperCase().slice(0, 4) || "FILE")}</span><span class="fn"><b>${esc(f.name)}</b><small>${esc(f.from)} · ${fmt(f.when, { month: "short", day: "numeric" })}</small></span>${svg("file")}</button>`).join("")}</div><p class="small mute nomatch" id="mnone" hidden>No file matches your search.</p></div>` : "")
+    + (posts.length ? `<h3 class="subhead">Announcements</h3>` : "") + posts.map((p) => `<article class="card post" style="--c:${esc(c.color || "#24574b")}"><div class="small mute">${fmt(p.created_at, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</div><h3>${esc(p.title)}</h3>${p.body ? `<p class="pbody">${esc(p.body)}</p>` : ""}${(p.files || []).length ? `<div class="files">${p.files.map((f) => `<button class="att" data-mat="${esc(f.path)}" data-name="${esc(f.name)}">${svg("file")}<span>${esc(f.name)}</span></button>`).join("")}</div>` : ""}</article>`).join("");
 }
 function roomChat(c) {
   const r = myRoster(c.id);
   if (!St.photos[c.id]) { St.photos[c.id] = {}; sb.rpc("class_photos", { p_class: c.id }).then(({ data }) => { if (data?.length) { St.photos[c.id] = Object.fromEntries(data.map((x) => [x.user_id, x.avatar])); if (St.room === c.id && St.rtab === "chat") render(); } }); }
-  const list = St.msgs.filter((m) => m.class_id === c.id && (St.chat === "teacher" ? m.roster_id === r.id : !m.roster_id));
-  return `<div class="seg"><button data-chat="teacher" class="${St.chat === "teacher" ? "on" : ""}">${esc(c.teacher_name || "Teacher")}</button><button data-chat="class" class="${St.chat === "class" ? "on" : ""}">Class chat</button></div>
-  ${St.chat === "class" && c.chat_locked ? '<p class="small mute">Only your teacher can post here.</p>' : ""}
-  <div class="msgs" id="msgs">${list.map((m) => { const me = m.sender === St.user.id, who = m.from_teacher ? c.teacher_name || "Teacher" : me ? myName() : m.sender_name; const pic = me ? St.profile?.avatar : m.from_teacher ? "" : (St.photos[c.id] || {})[m.sender]; return `<div class="mrow ${me ? "me" : ""}">${avatar(pic, who, "sm")}<div class="bub ${me ? "me" : ""}">${!me && St.chat === "class" ? `<div class="who">${esc(who)}</div>` : ""}${esc(m.body)}<small>${fmt(m.created_at)}</small></div></div>`; }).join("") || `<p class="empty">${St.chat === "teacher" ? "Send your teacher a message. Only you and your teacher can see it." : "No messages in the class chat yet."}</p>`}</div>
-  ${St.chat === "class" && c.chat_locked ? "" : `<div class="composer"><div><input id="msgin" placeholder="${St.chat === "teacher" ? "Message your teacher" : "Message the class"}" autocomplete="off"><button class="btn pri" data-act="send">Send</button></div></div>`}`;
+  const cleared = +(localStorage.getItem(clearKey(c.id)) || 0);
+  const list = threadMsgs(c, r).filter((m) => new Date(m.created_at).getTime() > cleared);
+  const locked = St.chat === "class" && c.chat_locked;
+  return `<div class="chathead"><div class="seg"><button data-chat="teacher" class="${St.chat === "teacher" ? "on" : ""}">${esc(c.teacher_name || "Teacher")}</button><button data-chat="class" class="${St.chat === "class" ? "on" : ""}">Class chat</button></div><button class="dots big" data-act="chatmenu" aria-label="Chat options">${svg("dots")}</button></div>
+  ${locked ? '<p class="small mute">Only your teacher can post here.</p>' : ""}
+  <div class="msgs" id="msgs">${list.map((m) => msgHtml(m, c)).join("") || `<p class="empty">${cleared ? "You cleared this chat. New messages show here." : St.chat === "teacher" ? "Send your teacher a message. Only you and your teacher can see it." : "No messages in the class chat yet."}</p>`}</div>
+  ${locked ? "" : `<div class="composer"><div class="cwrap">${composeBar(c)}<div class="crow"><input id="msgin" placeholder="${St.edit ? "Edit your message" : St.chat === "teacher" ? "Message your teacher" : "Message the class"}" autocomplete="off" value="${St.edit ? esc(St.msgs.find((x) => x.id === St.edit)?.body || "") : ""}"><button class="btn pri" data-act="send">${St.edit ? "Save" : "Send"}</button></div></div></div>`}`;
 }
+const clearKey = (cid) => `guro-cleared-${St.user.id}-${cid}-${St.chat}`;
+const threadMsgs = (c, r) => St.msgs.filter((m) => m.class_id === c.id && (St.chat === "teacher" ? m.roster_id === r.id : !m.roster_id));
+// Who wrote a message, as this student sees it: "You", the teacher, or a classmate.
+function whoOf(m, c) { return m.sender === St.user.id ? "You" : m.from_teacher ? c.teacher_name || "Teacher" : m.sender_name || "Classmate"; }
+function msgHtml(m, c) {
+  const me = m.sender === St.user.id, who = whoOf(m, c);
+  const pic = me ? St.profile?.avatar : m.from_teacher ? "" : (St.photos[c.id] || {})[m.sender];
+  const orig = m.reply_to && St.msgs.find((x) => x.id === m.reply_to);
+  const qWho = orig ? whoOf(orig, c) : m.reply_name;
+  const quote = m.reply_to || m.reply_body ? `<button class="quote" data-jump="${esc(m.reply_to || "")}"><b>${esc(qWho || "Message")}</b><span>${esc(orig ? (orig.deleted ? "Message deleted" : orig.body) : m.reply_body)}</span></button>` : "";
+  return `<div class="mrow ${me ? "me" : ""} ${m.deleted ? "gone" : ""}" data-mid="${m.id}"><span class="swipe-ic">${svg("reply")}</span>${avatar(pic, me ? myName() : who, "sm")}
+    <div class="bub ${me ? "me" : ""}">${!me && St.chat === "class" ? `<div class="who">${esc(who)}</div>` : ""}${m.forwarded && !m.deleted ? `<div class="fwd">${svg("forward")}Forwarded</div>` : ""}${m.deleted ? "" : quote}${m.deleted ? `<i class="gonetext">${me ? "You deleted this message" : "This message was deleted"}</i>` : esc(m.body)}<small>${fmt(m.created_at)}${m.edited_at && !m.deleted ? " · edited" : ""}</small></div>
+    ${m.deleted ? "" : `<button class="dots" data-act="msgmenu" data-id="${m.id}" aria-label="Message options">${svg("dots")}</button>`}</div>`;
+}
+function composeBar(c) {
+  if (St.edit) return `<div class="replybar edit"><div><b>Editing your message</b></div><button class="x" data-act="cancelcompose" aria-label="Cancel">×</button></div>`;
+  if (!St.reply) return "";
+  return `<div class="replybar"><div><b>Replying to ${esc(whoOf(St.reply, c))}</b><span>${esc(St.reply.body)}</span></div><button class="x" data-act="cancelcompose" aria-label="Cancel reply">×</button></div>`;
+}
+// The ⋯ menu for one message: Reply, Copy, Edit, Forward and Delete (edit and delete for your own messages).
+function openMsgMenu(id, btn) {
+  closeMenus();
+  const m = St.msgs.find((x) => x.id === id); if (!m) return;
+  const mine = m.sender === St.user.id;
+  const items = [["reply", "Reply", "reply"], ["copymsg", "Copy text", "copy"], ...(mine ? [["editmsg", "Edit", "edit"]] : []), ["fwdmsg", "Forward", "forward"], ...(mine ? [["delmsg", "Delete", "trash"]] : [])];
+  const el = document.createElement("div");
+  el.className = "mmenu"; el.id = "mmenu";
+  el.innerHTML = items.map(([a, l, ic]) => `<button data-act="${a}" data-id="${id}" class="${a === "delmsg" ? "danger" : ""}">${svg(ic)}${l}</button>`).join("");
+  document.body.appendChild(el);
+  const r = btn.getBoundingClientRect(), w = 190, h = el.offsetHeight;
+  el.style.left = Math.max(8, Math.min(innerWidth - w - 8, mine ? r.right - w : r.left)) + "px";
+  el.style.top = (r.bottom + h + 8 > innerHeight - 140 ? r.top - h - 6 : r.bottom + 6) + "px";
+}
+const closeMenus = () => $("mmenu")?.remove();
+function startReply(m) { St.reply = m; St.edit = null; render(); $("msgin")?.focus(); }
 
 /* ---------- frame ---------- */
 function paintTabs() {
   const un = St.classes.reduce((n, c) => n + unreadOf(c.id), 0);
-  const tb = [["classes", "Classes", un], ["news", "Announcements", 0], ["profile", "Profile", 0]];
+  const tb = [["classes", "Classes", un], ["news", "Announcements", dueSoon().length], ["profile", "Profile", 0]];
   $("tabs").innerHTML = `<div>${tb.map(([k, l, n]) => `<a href="#${k}" class="${St.tab === k ? "on" : ""}">${k === "profile" ? avatar(St.profile?.avatar, myName(), "tab") : svg(k)}${l}${n ? `<em>${n}</em>` : ""}</a>`).join("")}</div>`;
 }
 function render() {
@@ -244,10 +354,34 @@ function render() {
 }
 function route() {
   const h = location.hash.slice(1).split("/");
+  St.reply = null; St.edit = null; closeMenus();
   if (h[0] === "class" && h[1]) { if (St.room !== h[1]) { St.wq = ""; St.wf = "all"; } St.tab = "classes"; St.room = h[1]; St.rtab = ["grades", "work", "materials", "chat"].includes(h[2]) ? h[2] : "grades"; }
   else { St.room = null; St.tab = ["classes", "news", "profile"].includes(h[0]) ? h[0] : "classes"; }
 }
 addEventListener("hashchange", () => { route(); if (St.user) { render(); if (!(St.room && St.rtab === "chat")) scrollTo(0, 0); } });
+
+// Files open inside Guro: pictures and PDFs show in a viewer; other files download with their real name.
+const VIEW = { url: null };
+async function openFile(bucket, path, name) {
+  const { data, error } = await sb.storage.from(bucket).download(path);
+  if (error) throw error;
+  name = name || path.split("/").pop().replace(/^\d+-/, "");
+  const ext = (name.split(".").pop() || "").toLowerCase();
+  const type = { pdf: "application/pdf", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", txt: "text/plain" }[ext] || data.type || "application/octet-stream";
+  if (VIEW.url) URL.revokeObjectURL(VIEW.url);
+  VIEW.url = URL.createObjectURL(new Blob([data], { type }));
+  VIEW.name = name;
+  const kb = data.size < 1048576 ? Math.max(1, Math.round(data.size / 1024)) + " KB" : (data.size / 1048576).toFixed(1) + " MB";
+  const phone = matchMedia("(max-width: 700px)").matches;
+  let body;
+  if (type.startsWith("image/")) body = `<div class="viewer"><img src="${VIEW.url}" alt="${esc(name)}"></div>`;
+  else if (type === "application/pdf" && !phone) body = `<div class="viewer pdf"><iframe src="${VIEW.url}" title="${esc(name)}"></iframe></div>`;
+  else if (type === "text/plain") body = `<div class="viewer"><pre>${esc((await data.text()).slice(0, 100000))}</pre></div>`;
+  else body = `<div class="viewer none">${svg("file")}<p class="small mute">${type === "application/pdf" ? "Open it to read it on this phone, or save it." : "This kind of file opens in its own app (Word, PowerPoint, Excel…). Save it, then open it."}</p></div>`;
+  openSheet(`<div class="vhead"><span class="ft" style="background:#646b66">${esc(ext.toUpperCase().slice(0, 4) || "FILE")}</span><div><b>${esc(name)}</b><small class="mute">${kb}</small></div></div>${body}
+    <div class="row nowrap">${type === "application/pdf" && phone ? `<a class="btn pri wide" href="${VIEW.url}" target="_blank" rel="noopener">Open</a>` : ""}<a class="btn ${type === "application/pdf" && phone ? "" : "pri"} wide" href="${VIEW.url}" download="${esc(name)}">${svg("download")}Save to this device</a></div>`);
+  $("sheet")?.classList.add("wide");
+}
 
 function openSheet(html) {
   closeSheet();
@@ -347,19 +481,54 @@ function linkError() {
 
 /* ---------- events ---------- */
 document.addEventListener("click", async (e) => {
-  const t = e.target.closest("[data-act],[data-mode],[data-chat],[data-mat],[data-work],[data-feed],[data-wf]");
+  if (!e.target.closest("#mmenu,[data-act=msgmenu]")) closeMenus();
+  const jump = e.target.closest("[data-jump]");
+  if (jump?.dataset.jump) { const el = document.querySelector(`[data-mid="${jump.dataset.jump}"]`); if (el) { el.scrollIntoView({ block: "center", behavior: "smooth" }); el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 1200); } return; }
+  const t = e.target.closest("[data-act],[data-mode],[data-chat],[data-mat],[data-work],[data-feed],[data-wf],[data-dl]");
   if (!t) return;
   const d = t.dataset;
   if (d.mode) { mode = d.mode; return authScreen(); }
   if (d.act === "tosignin") { mode = "in"; return authScreen(); }
   if (d.act === "resend") return resend(d.email, t);
-  if (d.chat) { St.chat = d.chat; return render(); }
+  if (d.chat) { St.chat = d.chat; St.reply = null; St.edit = null; return render(); }
   if (d.feed) { St.feed = d.feed; return render(); }
   if (d.wf) { St.wf = d.wf; return render(); }
-  if (d.mat || d.work) return busy(t, "Opening", async () => { const { data, error } = await sb.storage.from(d.mat ? "materials" : "work").createSignedUrl(d.mat || d.work, 600); if (error) throw error; window.open(data.signedUrl, "_blank", "noopener"); });
+  if (d.dl) { St.dl = d.dl; return render(); }
+  if (d.mat || d.work) return busy(t, "Opening", () => openFile(d.mat ? "materials" : "work", d.mat || d.work, d.name));
   switch (d.act) {
     case "joinform": return openSheet(`<h2>Join a class</h2><p class="small mute">Ask your teacher for the class code. Use your student number exactly as the school gave it. Your teacher approves you before the class opens.</p>${joinFields()}`);
     case "closesheet": return closeSheet();
+    case "msgmenu": return openMsgMenu(d.id, t);
+    case "reply": closeMenus(); return startReply(St.msgs.find((x) => x.id === d.id));
+    case "cancelcompose": St.reply = null; St.edit = null; return render();
+    case "copymsg": { closeMenus(); const m = St.msgs.find((x) => x.id === d.id); try { await navigator.clipboard.writeText(m.body); notify("ok", "Copied"); } catch { notify("err", "Couldn't copy"); } return; }
+    case "editmsg": closeMenus(); St.edit = d.id; St.reply = null; render(); { const i = $("msgin"); i?.focus(); i?.setSelectionRange(i.value.length, i.value.length); } return;
+    case "delmsg": closeMenus(); return openSheet(`<h2>Delete this message?</h2><p class="small mute">It's removed for everyone in this chat. They'll see "This message was deleted".</p><div class="form"><button class="btn wide danger" data-act="delmsgok" data-id="${d.id}">Delete for everyone</button><button class="btn wide" data-act="closesheet">Cancel</button></div>`);
+    case "delmsgok": return busy(t, "Deleting", async () => {
+      const { data, error } = await sb.from("messages").update({ deleted: true }).eq("id", d.id).select().single();
+      if (error) throw error;
+      St.msgs = St.msgs.map((x) => (x.id === data.id ? data : x)); closeSheet(); render(); notify("ok", "Message deleted");
+    });
+    case "fwdmsg": {
+      closeMenus();
+      const m = St.msgs.find((x) => x.id === d.id);
+      const targets = St.classes.flatMap((c) => [{ c, roster: myRoster(c.id)?.id, label: c.teacher_name || "Teacher" }, ...(c.chat_locked ? [] : [{ c, roster: null, label: "Class chat" }])]);
+      return openSheet(`<h2>Forward to…</h2><div class="quote static"><span>${esc(m.body)}</span></div><div class="fwdlist">${targets.map((x) => `<button class="frow" data-act="fwdto" data-id="${m.id}" data-cls="${x.c.id}" data-roster="${x.roster || ""}" style="--c:${esc(x.c.color)}"><span class="ft" style="background:${esc(x.c.color)}">${esc(x.c.code.slice(0, 6))}</span><span class="fn"><b>${esc(x.label)}</b><small>${esc(x.c.code)} · ${esc(x.c.title)}</small></span>${svg("forward")}</button>`).join("")}</div>`);
+    }
+    case "fwdto": return busy(t, "Sending", async () => {
+      const m = St.msgs.find((x) => x.id === d.id);
+      const { data, error } = await sb.from("messages").insert({ class_id: d.cls, roster_id: d.roster || null, body: m.body, forwarded: true }).select().single();
+      if (error) throw error;
+      St.msgs.push(data); closeSheet();
+      const c = clsOf(d.cls); notify("ok", "Forwarded", `To ${d.roster ? c.teacher_name || "your teacher" : "the " + c.code + " class chat"}.`);
+      render();
+    });
+    case "chatmenu": {
+      const c = clsOf(St.room);
+      return openSheet(`<h2>${St.chat === "teacher" ? esc(c.teacher_name || "Teacher") : "Class chat"}</h2><p class="small mute">${esc(c.code)} · ${esc(c.title)}</p><div class="form"><button class="btn wide" data-act="refresh">${svg("refresh")}Check for new messages</button><button class="btn wide danger" data-act="clearchat">${svg("trash")}Delete this chat</button></div>`);
+    }
+    case "clearchat": return openSheet(`<h2>Delete this chat?</h2><p class="small mute">The messages are removed from your view. ${St.chat === "teacher" ? "Your teacher" : "Your classmates and teacher"} still see them. New messages will still show.</p><div class="form"><button class="btn wide danger" data-act="clearchatok">Delete chat</button><button class="btn wide" data-act="closesheet">Cancel</button></div>`);
+    case "clearchatok": localStorage.setItem(clearKey(St.room), String(Date.now())); closeSheet(); render(); return notify("ok", "Chat deleted", "Only from your view.");
     case "reload": return location.reload();
     case "join": {
       const code = $("j_code").value.trim(), no = $("j_no").value.trim();
@@ -377,7 +546,18 @@ document.addEventListener("click", async (e) => {
     case "send": {
       const body = $("msgin").value.trim(), c = clsOf(St.room), r = myRoster(c.id);
       if (!body) return;
-      return busy(t, "", async () => { const { data, error } = await sb.from("messages").insert({ class_id: c.id, roster_id: St.chat === "teacher" ? r.id : null, body }).select().single(); if (error) throw error; if (!St.msgs.some((x) => x.id === data.id)) St.msgs.push(data); render(); $("msgin")?.focus(); });
+      return busy(t, "", async () => {
+        if (St.edit) {
+          const { data, error } = await sb.from("messages").update({ body }).eq("id", St.edit).select().single();
+          if (error) throw error;
+          St.msgs = St.msgs.map((x) => (x.id === data.id ? data : x)); St.edit = null; render();
+          return notify("ok", "Message edited");
+        }
+        const { data, error } = await sb.from("messages").insert({ class_id: c.id, roster_id: St.chat === "teacher" ? r.id : null, body, reply_to: St.reply?.id || null }).select().single();
+        if (error) throw error;
+        if (!St.msgs.some((x) => x.id === data.id)) St.msgs.push(data);
+        St.reply = null; render(); $("msgin")?.focus();
+      });
     }
     case "savename": {
       const n = $("pname").value.trim().replace(/\s+/g, " ");
@@ -446,8 +626,34 @@ document.addEventListener("change", async (e) => {
 });
 document.addEventListener("keydown", (e) => {
   if (e.target.id === "msgin" && e.key === "Enter") { e.preventDefault(); document.querySelector("[data-act=send]")?.click(); }
-  if (e.key === "Escape") closeSheet();
+  if (e.key === "Escape") { closeSheet(); closeMenus(); if (St.reply || St.edit) { St.reply = null; St.edit = null; render(); } }
 });
+
+/* ---------- swipe a message to the right to reply ---------- */
+const SW = { row: null, x0: 0, y0: 0, dx: 0, on: false };
+document.addEventListener("pointerdown", (e) => {
+  const row = e.target.closest(".mrow:not(.gone)");
+  if (!row || e.target.closest("button,a") || (e.pointerType === "mouse" && e.button !== 0)) return;
+  Object.assign(SW, { row, x0: e.clientX, y0: e.clientY, dx: 0, on: false });
+});
+document.addEventListener("pointermove", (e) => {
+  if (!SW.row) return;
+  const dx = e.clientX - SW.x0, dy = e.clientY - SW.y0;
+  if (!SW.on) { if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) { SW.row = null; return; } if (dx > 10 && dx > Math.abs(dy)) SW.on = true; else return; }
+  SW.dx = Math.max(0, Math.min(dx, 90));
+  SW.row.style.transform = `translateX(${SW.dx}px)`;
+  SW.row.classList.toggle("swiping", SW.dx > 55);
+});
+const endSwipe = () => {
+  if (!SW.row) return;
+  const row = SW.row, go = SW.on && SW.dx > 55;
+  row.style.transition = "transform .2s"; row.style.transform = ""; row.classList.remove("swiping");
+  setTimeout(() => (row.style.transition = ""), 220);
+  SW.row = null;
+  if (go) { const m = St.msgs.find((x) => x.id === row.dataset.mid); if (m) { navigator.vibrate?.(15); startReply(m); } }
+};
+document.addEventListener("pointerup", endSwipe);
+document.addEventListener("pointercancel", endSwipe);
 
 /* ---------- pull down to refresh ---------- */
 // On a phone, pulling the page down from the top reloads your classes, grades, work and messages.
@@ -519,6 +725,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) chec
   if (St.user) { try { await loadAll(); } catch (e) { notify("err", "Couldn't load your classes", errText(e), 7000); } }
   render();
   if (kind === "signup" && St.user) notify("ok", "Email confirmed", "Your account is ready. Now join your class with its code.", 6000);
+  if (St.user) { const soon = dueSoon().sort((a, b) => a.due - b.due); if (soon[0]) setTimeout(() => notify("info", `${soon[0].a.title} is due ${relDue(soon[0].due)}`, `${soon[0].c.code}${soon.length > 1 ? ` · and ${soon.length - 1} more due soon` : ""}`, 7000), 900); }
   sb.auth.onAuthStateChange((ev) => { if (ev === "SIGNED_OUT") { St.user = null; render(); } if (ev === "PASSWORD_RECOVERY") newPasswordScreen(false); });
   addEventListener("focus", () => { if (St.user && !$("sheet")) loadAll().then(render).catch(() => {}); });
 })();

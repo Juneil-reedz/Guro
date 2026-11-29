@@ -235,6 +235,16 @@ create table if not exists public.messages (
 );
 create index if not exists messages_class_idx on public.messages (class_id, created_at);
 
+-- Replies, edits, deletes and forwards.
+alter table public.messages add column if not exists reply_to uuid;
+alter table public.messages add column if not exists reply_name text not null default '';
+alter table public.messages add column if not exists reply_body text not null default '';
+alter table public.messages add column if not exists edited_at timestamptz;
+alter table public.messages add column if not exists deleted boolean not null default false;
+alter table public.messages add column if not exists forwarded boolean not null default false;
+alter table public.messages add column if not exists updated_at timestamptz not null default now();
+create index if not exists messages_updated_idx on public.messages (class_id, updated_at);
+
 create or replace function public.guard_message() returns trigger
 language plpgsql security definer set search_path = public as $$
 declare locked boolean;
@@ -246,9 +256,46 @@ begin
     if new.roster_id is null and locked then raise exception 'Only the teacher can post in this class chat.'; end if;
     select name into new.sender_name from public.roster where class_id = new.class_id and student_user = auth.uid() and not removed limit 1;
   end if;
-  new.created_at := now();
+  -- A reply quotes the message it answers, taken from the database so it can't be made up.
+  new.reply_name := ''; new.reply_body := '';
+  if new.reply_to is not null then
+    select case when m.from_teacher then coalesce(nullif(c.teacher_name, ''), m.sender_name) else m.sender_name end,
+           case when m.deleted then 'Message deleted' else left(m.body, 200) end
+      into new.reply_name, new.reply_body
+      from public.messages m join public.classes c on c.id = m.class_id
+      where m.id = new.reply_to and m.class_id = new.class_id
+        and ((m.roster_id is null and new.roster_id is null) or m.roster_id = new.roster_id);
+    if not found then new.reply_to := null; new.reply_name := ''; new.reply_body := ''; end if;
+  end if;
+  new.edited_at := null; new.deleted := false;
+  new.created_at := now(); new.updated_at := now();
   return new;
 end $$;
+
+-- Editing and deleting: the sender can edit or delete their own message; the teacher can also delete
+-- any message in their class. Nothing else about a message can change.
+create or replace function public.guard_message_edit() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare mine boolean := old.sender = auth.uid();
+begin
+  if not mine and not public.owns_class(old.class_id) then raise exception 'You can only change your own messages.'; end if;
+  if old.deleted then raise exception 'This message was deleted.'; end if;
+  new.id := old.id; new.class_id := old.class_id; new.roster_id := old.roster_id; new.sender := old.sender;
+  new.sender_name := old.sender_name; new.from_teacher := old.from_teacher; new.created_at := old.created_at;
+  new.reply_to := old.reply_to; new.reply_name := old.reply_name; new.reply_body := old.reply_body; new.forwarded := old.forwarded;
+  if new.deleted then
+    new.body := 'Message deleted'; new.edited_at := old.edited_at;
+  elsif new.body is distinct from old.body then
+    if not mine then raise exception 'You can only edit your own messages.'; end if;
+    new.edited_at := now();
+  else
+    new.edited_at := old.edited_at;
+  end if;
+  new.updated_at := now();
+  return new;
+end $$;
+drop trigger if exists guard_message_edit on public.messages;
+create trigger guard_message_edit before update on public.messages for each row execute function public.guard_message_edit();
 drop trigger if exists guard_message on public.messages;
 create trigger guard_message before insert on public.messages for each row execute function public.guard_message();
 
@@ -320,6 +367,9 @@ create policy "send messages" on public.messages for insert with check (
   or (roster_id is null and public.in_class(class_id))
   or (roster_id is not null and public.my_roster(roster_id) and public.roster_class(roster_id) = class_id)
 );
+drop policy if exists "change messages" on public.messages;
+create policy "change messages" on public.messages for update
+  using (sender = auth.uid() or public.owns_class(class_id)) with check (sender = auth.uid() or public.owns_class(class_id));
 drop policy if exists "delete own messages" on public.messages;
 create policy "delete own messages" on public.messages for delete using (sender = auth.uid() or public.owns_class(class_id));
 

@@ -12,7 +12,7 @@ export const COLORS = ["#2f6fd6", "#c6402b", "#8a5cd6", "#1f7a4a", "#d9822b", "#
 /* ---------- shared state of the screens ---------- */
 export const S = {
   cls: { tab: "stream", term: "Midterm", filter: "all", att: "grid", taking: {}, takeDate: todayISO(), lesson: "syllabus", asg: null },
-  msg: { key: null },
+  msg: { reply: null, edit: null, key: null },
   rep: { classId: null, term: "Midterm" },
   q: "",
 };
@@ -272,18 +272,34 @@ export function threads() {
     for (const [sid, list] of Object.entries(by)) out.push({ key: c.id + "|" + sid, c, s: byId("students", sid) || { first: list.find((x) => !x.fromTeacher)?.senderName || "Student", last: "" }, sid, msgs: list });
     if (S.msg.key?.startsWith(c.id + "|") && S.msg.key.split("|")[1] && !by[S.msg.key.split("|")[1]]) { const sid = S.msg.key.split("|")[1]; out.push({ key: S.msg.key, c, s: byId("students", sid), sid, msgs: [] }); }
   }
-  for (const t of out) { t.msgs.sort((a, b) => (a.createdAt || "").localeCompare(b.createdAt || "")); t.last = t.msgs[t.msgs.length - 1]; t.unread = t.msgs.filter((m) => !m.read && !m.fromTeacher).length; }
-  return out.sort((a, b) => (b.last?.createdAt || "").localeCompare(a.last?.createdAt || ""));
+  const cleared = kv("clearedChats", {}) || {};
+  for (const t of out) {
+    t.msgs.sort((a, b) => (a.createdAt || "").localeCompare(b.createdAt || ""));
+    if (cleared[t.key]) t.msgs = t.msgs.filter((m) => (m.createdAt || "") > cleared[t.key]);
+    t.last = t.msgs[t.msgs.length - 1]; t.unread = t.msgs.filter((m) => !m.read && !m.fromTeacher).length;
+  }
+  return out.filter((t) => t.msgs.length || !t.s || t.key === S.msg.key || !cleared[t.key]).sort((a, b) => (b.last?.createdAt || "").localeCompare(a.last?.createdAt || ""));
+}
+// Who wrote a message, as the teacher sees it.
+export const tWho = (m, th) => (m.fromTeacher ? "You" : m.senderName || (th?.s ? `${th.s.first} ${th.s.last}` : "Student"));
+function tMsg(m, th) {
+  const orig = m.replyTo && byId("messages", m.replyTo);
+  const quote = !m.deleted && (m.replyTo || m.replyBody) ? `<button class="quote" data-jump="${esc(m.replyTo || "")}"><b>${esc(orig ? tWho(orig, th) : m.replyName || "Message")}</b><span>${esc(orig ? (orig.deleted ? "Message deleted" : orig.body) : m.replyBody)}</span></button>` : "";
+  const st = !m.fromTeacher && m.studentId ? byId("students", m.studentId) : null;
+  return `<div class="mrow ${m.fromTeacher ? "me" : ""} ${m.deleted ? "gone" : ""}" data-mid="${m.id}"><span class="swipe-ic">${icon("reply")}</span>
+    <div class="bub ${m.fromTeacher ? "me" : "them"}">${!m.fromTeacher && !th.s ? `<div class="who">${esc(m.senderName)}</div>` : ""}${m.forwarded && !m.deleted ? `<div class="fwd">${icon("forward")} Forwarded</div>` : ""}${quote}${m.deleted ? `<i class="gonetext">${m.fromTeacher ? "You deleted this message" : "This message was deleted"}</i>` : esc(m.body)}<small>${fmtDate(m.createdAt, { month: "short", day: "numeric" })} ${fmtTime(m.createdAt)}${m.editedAt && !m.deleted ? " · edited" : ""}${m._dirty && !m.remote ? " · sending…" : ""}</small></div>
+    ${m.deleted ? "" : `<button class="dots" data-act="tmsgmenu" data-id="${m.id}" title="Message options">${icon("more")}</button>`}</div>`;
+  void st;
 }
 export function messages() {
   const ts = threads();
   if (!classes().length) return head("Messages", "") + empty("No classes yet", "Messages from students appear here once they join your classes on the student app.", "");
   if (!ts.find((t) => t.key === S.msg.key)) S.msg.key = ts[0]?.key;
   const th = ts.find((t) => t.key === S.msg.key);
-  return head("Messages", "Private messages from students, and each class group chat.", `<button class="btn sm" data-act="sync">${icon("sync")} Check for new messages</button>`) + `<div class="card chat"><div class="threads">${ts.map((t) => `<div class="thread ${t.key === th?.key ? "on" : ""}" data-th="${t.key}"><div class="stu" style="--c:${t.c.color}"><div class="av">${t.s ? ini(t.s) : "👥"}</div></div><div><b>${t.s ? esc(`${t.s.first} ${t.s.last}`) : esc(t.c.code + " · " + t.c.section + " class chat")}</b><small>${t.last ? esc((t.last.fromTeacher ? "You: " : t.s ? "" : (t.last.senderName || "") + ": ") + t.last.body) : "No messages yet"}</small></div>${t.unread ? `<span class="badge">${t.unread}</span>` : ""}</div>`).join("")}</div>
-  <div class="convo">${th ? `<div class="ch"><div><b>${th.s ? esc(`${th.s.first} ${th.s.last}`) : esc(th.c.code + " · " + th.c.section + " class chat")}</b><div class="small mute">${esc(th.c.code)} · ${esc(th.c.section)}${th.s ? "" : " · " + students(th.c.id).filter((s) => s.joined).length + " students on the app"}</div></div><a class="btn sm" href="#class-${th.c.id}">Open class</a></div>
-   <div class="msgs" id="msgs">${th.msgs.map((m) => `<div class="bub ${m.fromTeacher ? "me" : "them"}">${!m.fromTeacher && !th.s ? `<div class="who">${esc(m.senderName)}</div>` : ""}${esc(m.body)}<small>${fmtDate(m.createdAt, { month: "short", day: "numeric" })} ${fmtTime(m.createdAt)}${m._dirty ? " · sending…" : ""}</small></div>`).join("") || '<p class="mute" style="margin:auto">No messages yet.</p>'}</div>
-   <div class="composer"><input id="msgin" placeholder="Write a message" autocomplete="off"><button class="btn pri" data-act="send">Send</button></div>` : ""}</div></div>
+  return head("Messages", "Private messages from students, and each class group chat.", `<button class="btn sm" data-act="sync">${icon("sync")} Check for new messages</button>`) + `<div class="card chat"><div class="threads">${ts.map((t) => `<div class="thread ${t.key === th?.key ? "on" : ""}" data-th="${t.key}"><div class="stu" style="--c:${t.c.color}"><div class="av">${t.s ? face(t.s) : "👥"}</div></div><div><b>${t.s ? esc(`${t.s.first} ${t.s.last}`) : esc(t.c.code + " · " + t.c.section + " class chat")}</b><small>${t.last ? esc((t.last.fromTeacher ? "You: " : t.s ? "" : (t.last.senderName || "") + ": ") + (t.last.deleted ? "Message deleted" : t.last.body)) : "No messages yet"}</small></div>${t.unread ? `<span class="badge">${t.unread}</span>` : ""}</div>`).join("")}</div>
+  <div class="convo">${th ? `<div class="ch"><div><b>${th.s ? esc(`${th.s.first} ${th.s.last}`) : esc(th.c.code + " · " + th.c.section + " class chat")}</b><div class="small mute">${esc(th.c.code)} · ${esc(th.c.section)}${th.s ? "" : " · " + students(th.c.id).filter((s) => s.joined).length + " students on the app"}</div></div><div class="row"><a class="btn sm" href="#class-${th.c.id}">Open class</a><button class="dots big" data-act="tchatmenu" title="Chat options">${icon("more")}</button></div></div>
+   <div class="msgs" id="msgs">${th.msgs.map((m) => tMsg(m, th)).join("") || '<p class="mute" style="margin:auto">No messages yet.</p>'}</div>
+   <div class="composer tcomp">${S.msg.edit ? `<div class="replybar edit"><div><b>Editing your message</b></div><button class="x" data-act="cancelcompose" title="Cancel">×</button></div>` : S.msg.reply ? `<div class="replybar"><div><b>Replying to ${esc(tWho(S.msg.reply, th))}</b><span>${esc(S.msg.reply.body)}</span></div><button class="x" data-act="cancelcompose" title="Cancel reply">×</button></div>` : ""}<div class="crow"><input id="msgin" placeholder="${S.msg.edit ? "Edit your message" : "Write a message"}" autocomplete="off" value="${S.msg.edit ? esc(byId("messages", S.msg.edit)?.body || "") : ""}"><button class="btn pri" data-act="send">${S.msg.edit ? "Save" : "Send"}</button></div></div>` : ""}</div></div>
   <p class="note">Guro checks for new messages every minute while you're online. Messages you write offline are sent when you reconnect.</p>`;
 }
 

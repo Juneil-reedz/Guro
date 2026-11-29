@@ -1,2 +1,4 @@
-- Grading periods: choose Midterm & Finals, Prelim/Midterm/Finals, or Prelim/Midterm/Semi-final/Finals in Grading setup, with each period's weight in the final grade
-- Assignments can have files attached for students to download
+- Messages: reply (swipe a message to the right), edit, forward and delete from the ⋯ menu on each message
+- Delete a chat from your view, and delete messages that don't belong in your class chat
+- Students' files now download and open in the right program instead of a web page
+- Student photos in the Messages list

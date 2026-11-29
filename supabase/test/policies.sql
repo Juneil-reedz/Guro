@@ -181,6 +181,24 @@ do $$ begin if (select count(*) from public.class_photos('10000000-0000-0000-000
 select pg_temp.as_user('00000000-0000-0000-0000-000000000001', 'stu1@x.com');
 do $$ begin if (select count(*) from public.class_photos('10000000-0000-0000-0000-0000000000b1')) <> 1 then raise exception 'FAIL: class member can''t see class photos'; end if; end $$;
 select 'PROFILE CHECKS PASSED' as result;
+-- Chat: replies quote the real message; only the sender edits; the teacher can delete in their class.
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001', 'stu1@x.com');
+insert into public.messages (id, class_id, roster_id, body) values ('50000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-0000000000b1', null, 'Is the quiz open book?');
+insert into public.messages (class_id, roster_id, body, reply_to, reply_name, reply_body) values ('10000000-0000-0000-0000-0000000000b1', null, 'Me too', '50000000-0000-0000-0000-000000000001', 'Fake', 'Fake text');
+do $$ begin if (select reply_body from public.messages where body = 'Me too') <> 'Is the quiz open book?' then raise exception 'FAIL: reply quote can be faked'; end if; end $$;
+update public.messages set body = 'Is quiz 4 open book?' where id = '50000000-0000-0000-0000-000000000001';
+do $$ begin if (select edited_at from public.messages where id = '50000000-0000-0000-0000-000000000001') is null then raise exception 'FAIL: edit not marked'; end if; end $$;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000002', 'stu2@x.com');
+update public.messages set body = 'hacked' where id = '50000000-0000-0000-0000-000000000001';
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000b', 'teacher@b.com');
+do $$ begin if (select body from public.messages where id = '50000000-0000-0000-0000-000000000001') <> 'Is quiz 4 open book?' then raise exception 'FAIL: someone else edited a message'; end if; end $$;
+do $$ begin
+  begin update public.messages set body = 'teacher rewrote it' where id = '50000000-0000-0000-0000-000000000001'; raise exception 'FAIL: teacher edited a student''s message';
+  exception when raise_exception then if sqlerrm like 'FAIL%' then raise; end if; end;
+end $$;
+update public.messages set deleted = true where id = '50000000-0000-0000-0000-000000000001';
+do $$ begin if (select body from public.messages where id = '50000000-0000-0000-0000-000000000001') <> 'Message deleted' then raise exception 'FAIL: deleted text kept'; end if; end $$;
+select 'CHAT CHECKS PASSED' as result;
 select 'ALL PRIVACY CHECKS PASSED' as result;
 select pg_temp.as_user('00000000-0000-0000-0000-000000000001', 'stu1@x.com');
 insert into public.feedback (sender, email, kind, body) values ('00000000-0000-0000-0000-000000000001', 'stu1@x.com', 'Idea', 'Dark mode please');
