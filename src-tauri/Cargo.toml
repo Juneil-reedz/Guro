@@ -1,6 +1,6 @@
 [package]
 name = "guro"
-version = "1.0.4"
+version = "1.0.5"
 description = "Guro: a teacher's class records, attendance, lessons and student app"
 authors = ["Fatima Reedzqha Asaad"]
 edition = "2021"

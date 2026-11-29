@@ -217,6 +217,23 @@ async function action(act, t, d, e) {
     case "deny": { const s = byId("students", d.id); return confirmBox(`Turn away ${s.joinedEmail || "this account"}?`, `It won't get into the class as ${s.first} ${s.last}. If it was a mistake, the real student can join again with the class code and their student number.`, "Turn away", async () => { await disconnectStudent(s.id); await render(true); notify("ok", "Turned away", `${s.first} ${s.last}'s place is free again.`); }, true); }
     case "unjoin": { const s = byId("students", d.id); return confirmBox(`Disconnect ${s.first} ${s.last} from the student app?`, `The account ${s.joinedEmail || ""} loses access to this class right away: grades, work and messages. The right student can then join again with the class code and student number.`, "Disconnect", async () => { await disconnectStudent(s.id); await render(true); notify("ok", "Disconnected", `${s.first} ${s.last} can join again with the class code.`); }, true); }
     case "tmsgmenu": return openMsgMenu(d.id, t);
+    case "startmeet": openM(V.meetForm(byId("classes", d.id))); document.querySelectorAll("[name=m_kind]").forEach((r) => (r.onchange = () => ($("m_url").hidden = r.value !== "own" || !r.checked))); return;
+    case "golive": {
+      const c = byId("classes", d.id), own = document.querySelector("[name=m_kind]:checked")?.value === "own";
+      let url = own ? val("m_url") : "";
+      if (own && !/^https:\/\/\S+\.\S+/.test(url)) return flag("m_url", "Paste the full meeting link, starting with https://");
+      if (!own) url = `https://meet.jit.si/Guro-${(c.code || "Class").replace(/[^A-Za-z0-9]/g, "")}-${Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => "abcdefghjkmnpqrstuvwxyz23456789"[b % 31]).join("")}`;
+      const live = { ...c, liveUrl: url, liveTitle: val("m_title") || "Class meeting", liveSince: new Date().toISOString() };
+      await save("classes", live);
+      closeM(); await render(true);
+      const name = (kv("account") || {}).name || "Teacher";
+      await openUrl(own ? url : `${url}#userInfo.displayName=${encodeURIComponent(JSON.stringify(name))}&config.subject=${encodeURIComponent(JSON.stringify(live.liveTitle))}`);
+      await syncNow(); await render(true);
+      return notify("ok", "Meeting started", SYNC.state === "ok" ? "Students were notified and can tap Join." : "Students will be notified when you're back online.", 7000);
+    }
+    case "openlive": { const c = byId("classes", d.id); const name = (kv("account") || {}).name || "Teacher"; return openUrl(c.liveUrl.includes("meet.jit.si") ? `${c.liveUrl}#userInfo.displayName=${encodeURIComponent(JSON.stringify(name))}` : c.liveUrl); }
+    case "copylive": await navigator.clipboard.writeText(byId("classes", d.id).liveUrl); return notify("ok", "Meeting link copied");
+    case "endlive": return confirmBox("End the meeting?", "The Join button disappears for students. Close the meeting window too, or click Leave / End meeting for all there.", "End meeting", async () => { const c = byId("classes", d.id); await save("classes", { ...c, liveUrl: "", liveTitle: "", liveSince: null }); await render(true); await syncNow(); notify("ok", "Meeting ended"); });
     case "trmphoto": return busy(t, "Removing", async () => { await setMyPhoto(""); notify("ok", "Photo removed"); });
     case "tpwform": return openM(`<h2>Change your password</h2><p class="mute">Use at least 8 characters. You need internet for this.</p><label>New password<input id="np1" type="password" autocomplete="new-password"></label><label>Type it again<input id="np2" type="password" autocomplete="new-password"></label><div class="row"><button class="btn pri" data-act="tpwsave">Save new password</button><button class="btn" data-act="close">Cancel</button></div>`, true);
     case "tpwsave": { const a = $("np1").value, b2 = $("np2").value; if (a.length < 8) return flag("np1", "Use at least 8 characters"); if (a !== b2) return flag("np2", "The two passwords don't match"); return busy(t, "Saving", async () => { try { await changePassword(a); closeM(); notify("ok", "Password changed", "Use it the next time you sign in."); } catch (x) { fail(x, "Couldn't change it"); } }); }

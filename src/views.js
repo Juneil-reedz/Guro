@@ -70,6 +70,7 @@ export function today() {
   if (!classes().length) return `<section class="board"><div><div class="hi">${greet}${first ? ", " + esc(first) : ""}</div><h1>Welcome to Guro</h1><p>Start by adding your first class. Then add your students, and Guro keeps your class record, attendance and lessons in one place.</p></div><div class="row"><button class="btn chalk" data-act="newclass">+ Add your first class</button></div><div class="tray"></div></section>`;
   return `<section class="board"><div><div class="hi">${greet}${first ? ", " + esc(first) : ""}</div><h1>${todays.length ? `You have ${todays.length} class${todays.length > 1 ? "es" : ""} today` : "No classes today"}</h1><p>${now.toLocaleDateString("en-PH", { weekday: "long", month: "long", day: "numeric", year: "numeric" })}${next ? ` · Next: <b>${esc(next.code)}</b> at ${hm(next.start)}` : ""}</p></div>
    ${todays.length ? `<div class="row"><button class="btn chalk" data-act="quickatt" data-id="${(todays.find((c) => mins(c.end) > nowM) || todays[0]).id}">${icon("att")} Take attendance</button></div>` : ""}<div class="tray"></div></section>
+  ${classes().filter(isLive).map((c) => liveBar(c, true)).join("")}
   ${pendingCard(classes().flatMap((c) => pendingOf(c.id).map((s) => ({ c, s }))), true)}
   <div class="kpis">
    <div class="card kpi"><div class="ic">${icon("cls")}</div><div class="n">${classes().length}</div><div class="l">Classes · ${total} students</div></div>
@@ -113,13 +114,31 @@ export function classForm(c) {
 }
 
 /* ---------- a class ---------- */
+// A class is "live" while its meeting is on (meetings older than 6 hours are treated as ended).
+export const isLive = (c) => !!c?.liveUrl && c.liveSince && Date.now() - new Date(c.liveSince).getTime() < 6 * 3600e3;
+export function liveBar(c, withName) {
+  if (!isLive(c)) return "";
+  return `<div class="livebar"><span class="livedot"></span><div><b>${withName ? esc(c.code) + " · " : ""}${esc(c.liveTitle || "Class meeting")} is live</b><small>Started ${fmtTime(c.liveSince)}. Students got a notification and can tap Join. Share your screen in the meeting to present.</small></div><div class="row"><button class="btn sm" data-act="openlive" data-id="${c.id}">${icon("video")} Open meeting</button><button class="btn sm" data-act="copylive" data-id="${c.id}">Copy link</button><button class="btn sm danger" data-act="endlive" data-id="${c.id}">End meeting</button></div></div>`;
+}
+export function meetForm(c) {
+  return `<div class="row between"><h2>Start a meeting for ${esc(c.code)}</h2><button class="btn sm" data-act="close">Close</button></div>
+  <p class="mute">Students in ${esc(c.code)} · ${esc(c.section)} get a notification and a Join button. The meeting opens in its own window, so you can keep using Guro while you teach.</p>
+  <label>What's it for<input id="m_title" value="Class meeting" placeholder="e.g. Online class: Stacks and queues"></label>
+  <label class="check"><input type="radio" name="m_kind" value="guro" checked> <span><b>Guro meeting</b> (free, no time limit). The first time, Jitsi asks you to sign in with Google, GitHub or Facebook to start it. Students don't need an account.</span></label>
+  <label class="check"><input type="radio" name="m_kind" value="own"> <span><b>My own link</b> (Google Meet, Zoom, Teams…)</span></label>
+  <input id="m_url" placeholder="Paste your meeting link, e.g. https://meet.google.com/abc-defg-hij" hidden>
+  <div class="card tint small"><b>To present:</b> in the meeting, click <b>Share screen</b> and pick your PowerPoint or a window. Students see it while you keep working.</div>
+  <div class="row"><button class="btn pri" data-act="golive" data-id="${c.id}">${icon("video")} Start and notify students</button><button class="btn" data-act="close">Cancel</button></div>`;
+}
+
 export function classPage(id) {
   const c = byId("classes", id);
   if (!c) return classList();
   if (!termsOf(c).includes(S.cls.term)) S.cls.term = termsOf(c).includes("Midterm") ? "Midterm" : termsOf(c)[0];
   const tabs = [["stream", "Stream"], ["record", "Class record"], ["work", "Assignments"], ["students", "Students"], ["attendance", "Attendance"], ["lessons", "Lessons & materials"], ["grading", "Grading setup"]];
   const body = { stream: streamTab, record: recordTab, work: workTab, students: studentsTab, attendance: attTab, lessons: lessonsTab, grading: gradingTab }[S.cls.tab](c);
-  return `<div class="head"><div><div style="color:${c.color};font-weight:700">${esc(c.code)} · ${esc(c.section)}</div><h1>${esc(c.title)}</h1><p>${sched(c)}${c.room ? " · " + esc(c.room) : ""} · ${students(c.id).length} students</p></div><div class="row"><button class="btn" data-act="editclass" data-id="${c.id}">Edit class</button><button class="btn chalk" data-act="quickatt" data-id="${c.id}">${icon("att")} Take attendance</button></div></div>
+  return `<div class="head"><div><div style="color:${c.color};font-weight:700">${esc(c.code)} · ${esc(c.section)}</div><h1>${esc(c.title)}</h1><p>${sched(c)}${c.room ? " · " + esc(c.room) : ""} · ${students(c.id).length} students</p></div><div class="row"><button class="btn" data-act="editclass" data-id="${c.id}">Edit class</button>${isLive(c) ? "" : `<button class="btn" data-act="startmeet" data-id="${c.id}">${icon("video")} Start meeting</button>`}<button class="btn chalk" data-act="quickatt" data-id="${c.id}">${icon("att")} Take attendance</button></div></div>
+  ${liveBar(c)}
   <div class="tabs">${tabs.map((t) => `<button data-ctab="${t[0]}" class="${S.cls.tab === t[0] ? "on" : ""}">${t[1]}</button>`).join("")}</div>${body}`;
 }
 

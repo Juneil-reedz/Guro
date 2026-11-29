@@ -351,3 +351,10 @@ a.av{text-decoration:none}
 .tsearch{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line);color:var(--mute)}
 .tsearch svg{width:17px;height:17px;flex:none}.tsearch input{border:0;background:none;min-height:34px;padding:0;outline:none;box-shadow:none}
 .mrow .mav{width:32px;height:32px;font-size:11.5px;flex:none;margin-bottom:2px}
+/* live meeting */
+.livebar{display:flex;align-items:center;gap:14px;padding:14px 16px;border-radius:16px;background:linear-gradient(90deg,#c6402b14,transparent),var(--card);border:1px solid #c6402b55;margin-bottom:16px}
+.livebar>div:first-of-type{flex:1;display:grid;min-width:0}.livebar small{color:var(--mute);font-size:13px}
+.livedot{width:12px;height:12px;border-radius:50%;background:#e0443a;flex:none;box-shadow:0 0 0 0 #e0443a88;animation:livepulse 1.6s infinite}
+@keyframes livepulse{70%{box-shadow:0 0 0 10px #e0443a00}100%{box-shadow:0 0 0 0 #e0443a00}}
+label.check{display:flex;gap:10px;align-items:flex-start;font-weight:400;color:var(--ink);cursor:pointer}
+label.check input{width:auto;min-height:0;margin-top:4px}

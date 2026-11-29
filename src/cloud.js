@@ -175,7 +175,7 @@ async function pushPostFiles(post, coll = "posts") {
 }
 
 const row = {
-  classes: (c) => ({ id: c.id, code: c.code || "", title: c.title || "", section: c.section || "", schedule: `${days1(c.days)} ${hm(c.start)}–${hm(c.end)}`.trim(), room: c.room || "", color: c.color || "#24574b", term_label: c.termLabel || "", teacher_name: kv("account")?.name || "", teacher_avatar: kv("account")?.photo || "", join_code: c.joinCode, chat_locked: !!c.chatLocked, archived: !!(c.archived || c._deleted) }),
+  classes: (c) => ({ id: c.id, code: c.code || "", title: c.title || "", section: c.section || "", schedule: `${days1(c.days)} ${hm(c.start)}–${hm(c.end)}`.trim(), room: c.room || "", color: c.color || "#24574b", term_label: c.termLabel || "", teacher_name: kv("account")?.name || "", teacher_avatar: kv("account")?.photo || "", live_url: c.liveUrl || "", live_title: c.liveTitle || "", live_since: c.liveUrl ? c.liveSince || null : null, join_code: c.joinCode, chat_locked: !!c.chatLocked, archived: !!(c.archived || c._deleted) }),
   students: (s) => ({ id: s.id, class_id: s.classId, student_no: s.no, name: `${s.first} ${s.last}`.trim(), removed: !!s._deleted }),
   assignments: (a) => ({ id: a.id, class_id: a.classId, title: a.title, instructions: a.instructions || "", due_at: a.due ? new Date(a.due).toISOString() : null, max_score: +a.max || 100, term: a.term || "", files: (a.files || []).filter((f) => f.remote).map((f) => ({ name: f.name, size: f.size, path: f.remote })), deleted: !!a._deleted }),
 };

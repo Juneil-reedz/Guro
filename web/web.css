@@ -359,3 +359,17 @@ html,body{overscroll-behavior-y:contain}
 .viewer pre{margin:0;padding:14px;white-space:pre-wrap;font-size:13.5px;width:100%}
 .viewer.none{padding:30px 16px;gap:8px;text-align:center}.viewer.none svg{width:40px;height:40px;color:var(--mute)}
 .btn svg{width:18px;height:18px}
+/* live class + notifications */
+.livejoin{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:16px;text-decoration:none;color:#fff;background:linear-gradient(120deg,#c6402b,#9e2f20);box-shadow:0 14px 30px -18px #c6402b}
+.livejoin .lj{flex:1;display:grid;min-width:0}.livejoin small{color:#ffffffd9;font-size:12.5px}
+.livejoin .btn{flex:none}
+.livedot{width:11px;height:11px;border-radius:50%;background:#ff5a4e;flex:none;box-shadow:0 0 0 0 #ff5a4e99;animation:livepulse 1.6s infinite}
+.livejoin .livedot{background:#fff}
+@keyframes livepulse{70%{box-shadow:0 0 0 10px #ff5a4e00}100%{box-shadow:0 0 0 0 #ff5a4e00}}
+.livepill{display:inline-flex;align-items:center;gap:6px;font-style:normal;background:#fff;color:#c6402b;font-weight:700;font-size:12px;padding:3px 9px;border-radius:999px}
+.pushcard{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:16px;background:var(--card);border:1px solid var(--line)}
+.pushcard>svg{width:26px;height:26px;color:var(--pri);flex:none}.pushcard>div:first-of-type{flex:1;display:grid}.pushcard small{color:var(--mute);font-size:12.5px}
+@media(max-width:480px){.pushcard{flex-wrap:wrap}.pushcard .row{width:100%;justify-content:flex-end}}
+.block{display:block}
+.steps{margin:4px 0 12px;padding-left:22px;line-height:1.9;font-size:15px}.steps svg{width:17px;height:17px;vertical-align:-3px}
+@media(prefers-reduced-motion:reduce){.livedot{animation:none}}

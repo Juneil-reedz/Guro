@@ -199,6 +199,14 @@ end $$;
 update public.messages set deleted = true where id = '50000000-0000-0000-0000-000000000001';
 do $$ begin if (select body from public.messages where id = '50000000-0000-0000-0000-000000000001') <> 'Message deleted' then raise exception 'FAIL: deleted text kept'; end if; end $$;
 select 'CHAT CHECKS PASSED' as result;
+-- Phone notifications: a device is saved for the signed-in student only, and others can't see it.
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001', 'stu1@x.com');
+select public.save_push_sub('https://push.example/abc', 'key', 'auth');
+do $$ begin if (select count(*) from public.push_subs) <> 1 then raise exception 'FAIL: own device not saved'; end if; end $$;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000002', 'stu2@x.com');
+do $$ begin if (select count(*) from public.push_subs) <> 0 then raise exception 'FAIL: sees another student''s device'; end if;
+  if (select count(*) from public.push_sent) <> 0 then raise exception 'FAIL: reads sent notifications'; end if; end $$;
+select 'NOTIFICATION CHECKS PASSED' as result;
 select 'ALL PRIVACY CHECKS PASSED' as result;
 select pg_temp.as_user('00000000-0000-0000-0000-000000000001', 'stu1@x.com');
 insert into public.feedback (sender, email, kind, body) values ('00000000-0000-0000-0000-000000000001', 'stu1@x.com', 'Idea', 'Dark mode please');

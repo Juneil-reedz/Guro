@@ -487,6 +487,81 @@ language sql stable security definer set search_path = public as $$
     and (public.in_class(p_class) or public.owns_class(p_class));
 $$;
 
+-- ---------- live class meetings ----------
+-- When the teacher starts a meeting, the link shows on the class for students until it ends.
+alter table public.classes add column if not exists live_url text not null default '';
+alter table public.classes add column if not exists live_title text not null default '';
+alter table public.classes add column if not exists live_since timestamptz;
+
+-- ---------- phone notifications ----------
+-- Each phone or browser a student turned notifications on for. Only the student can see or change theirs.
+create table if not exists public.push_subs (
+  endpoint text primary key,
+  user_id uuid not null references auth.users (id) on delete cascade,
+  p256dh text not null,
+  auth text not null,
+  created_at timestamptz not null default now()
+);
+alter table public.push_subs enable row level security;
+drop policy if exists "own push subs" on public.push_subs;
+create policy "own push subs" on public.push_subs for select using (user_id = auth.uid());
+drop policy if exists "remove own push subs" on public.push_subs;
+create policy "remove own push subs" on public.push_subs for delete using (user_id = auth.uid());
+
+-- Save this device for the signed-in user (a shared phone moves to whoever signed in last).
+create or replace function public.save_push_sub(p_endpoint text, p_p256dh text, p_auth text) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is null then raise exception 'Please sign in first.'; end if;
+  insert into public.push_subs (endpoint, user_id, p256dh, auth) values (p_endpoint, auth.uid(), p_p256dh, p_auth)
+  on conflict (endpoint) do update set user_id = auth.uid(), p256dh = excluded.p256dh, auth = excluded.auth, created_at = now();
+end $$;
+
+-- Notifications already sent, so each one goes out once.
+create table if not exists public.push_sent (key text primary key, sent_at timestamptz not null default now());
+alter table public.push_sent enable row level security;
+
+-- Tell the student website's notification sender that something new happened. It reads the details
+-- itself with its own key, so this only passes what changed. If it can't be reached, nothing else fails.
+create or replace function public.notify_students() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare payload jsonb;
+begin
+  if TG_TABLE_NAME = 'messages' then
+    if TG_OP = 'INSERT' then payload := jsonb_build_object('type', 'message', 'id', new.id); end if;
+  elsif TG_TABLE_NAME = 'posts' then
+    if TG_OP = 'INSERT' and not new.deleted then payload := jsonb_build_object('type', 'post', 'id', new.id); end if;
+  elsif TG_TABLE_NAME = 'assignments' then
+    if TG_OP = 'INSERT' and not new.deleted then payload := jsonb_build_object('type', 'assignment', 'id', new.id); end if;
+  elsif TG_TABLE_NAME = 'grades' then
+    if TG_OP = 'INSERT' or new.published_at is distinct from old.published_at then payload := jsonb_build_object('type', 'grade', 'roster_id', new.roster_id, 'term', new.term); end if;
+  elsif TG_TABLE_NAME = 'classes' then
+    if coalesce(new.live_url, '') <> '' and new.live_since is distinct from old.live_since then payload := jsonb_build_object('type', 'live', 'id', new.id); end if;
+  elsif TG_TABLE_NAME = 'roster' then
+    if new.approved and not coalesce(old.approved, false) and new.student_user is not null then payload := jsonb_build_object('type', 'approved', 'id', new.id); end if;
+  end if;
+  if payload is not null then
+    begin
+      perform net.http_post(url := 'https://guro-virid.vercel.app/api/notify', body := payload, headers := '{"Content-Type": "application/json"}'::jsonb);
+    exception when others then null;
+    end;
+  end if;
+  return new;
+end $$;
+do $$ begin create extension if not exists pg_net; exception when others then null; end $$;
+drop trigger if exists notify_messages on public.messages;
+create trigger notify_messages after insert on public.messages for each row execute function public.notify_students();
+drop trigger if exists notify_posts on public.posts;
+create trigger notify_posts after insert on public.posts for each row execute function public.notify_students();
+drop trigger if exists notify_assignments on public.assignments;
+create trigger notify_assignments after insert on public.assignments for each row execute function public.notify_students();
+drop trigger if exists notify_grades on public.grades;
+create trigger notify_grades after insert or update on public.grades for each row execute function public.notify_students();
+drop trigger if exists notify_live on public.classes;
+create trigger notify_live after update on public.classes for each row execute function public.notify_students();
+drop trigger if exists notify_approved on public.roster;
+create trigger notify_approved after update on public.roster for each row execute function public.notify_students();
+
 -- ---------- live chat ----------
 do $$ begin
   if exists (select 1 from pg_publication where pubname = 'supabase_realtime')
@@ -495,5 +570,5 @@ do $$ begin
   end if;
 end $$;
 
-grant execute on function public.ensure_teacher(text, text), public.join_class(text, text), public.my_pending(), public.teacher_student_photos(), public.class_photos(uuid), public.admin_teachers(),
+grant execute on function public.ensure_teacher(text, text), public.join_class(text, text), public.my_pending(), public.teacher_student_photos(), public.class_photos(uuid), public.save_push_sub(text, text, text), public.admin_teachers(),
   public.admin_set_plan(uuid, text, int, text), public.teacher_active(uuid), public.is_admin() to authenticated;

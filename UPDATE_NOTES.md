@@ -1,3 +1,3 @@
-- Your profile: add your photo (students see it), change your password, and turn on dark mode in Account
-- Your classes at a glance: average, passing rate, students who need attention, attendance and work handed in for each class
-- Messages: search your chats, and see each student's photo beside their messages
+- Live classes: Start meeting on any class opens a free video meeting in its own window, and students get a notification with a Join button
+- Present while you teach: share your screen in the meeting and keep working in Guro
+- Students can get phone notifications for messages, announcements, new work, grades and live classes

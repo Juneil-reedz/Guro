@@ -1,7 +1,6 @@
-## Guro 1.0.4
+## Guro 1.0.5
 
-- **Your profile:** add a photo in Account. Students see it on class cards, announcements and chat. Change your password and turn on dark mode there too.
-- **Your classes at a glance:** each class's average, passing rate, students who need attention, attendance and work handed in.
-- **Messages:** search your chats, and see students' photos beside their messages.
+- **Live classes and meetings:** click **Start meeting** on a class. The meeting opens in its own window (free, no time limit), students get a notification and a **Join** button, and you can share your screen to present while you keep working in Guro. You can also use your own Google Meet or Zoom link.
+- **Phone notifications for students:** messages, announcements, new work, published grades and live classes.
 
-**Download:** `Guro_1.0.4_x64-setup.exe` (recommended) or the `.msi`. Installed copies offer this update automatically.
+**Download:** `Guro_1.0.5_x64-setup.exe` (recommended) or the `.msi`. Installed copies offer this update automatically.

@@ -5,7 +5,7 @@ import "@fontsource/lexend/600.css";
 import "@fontsource/lexend/700.css";
 import "./web.css";
 import { createClient } from "@supabase/supabase-js";
-import { SUPABASE_URL, SUPABASE_KEY, MAX_FILE_MB } from "../src/shared/config.js";
+import { SUPABASE_URL, SUPABASE_KEY, MAX_FILE_MB, VAPID_PUBLIC } from "../src/shared/config.js";
 
 // What a link from an email brought with it (read before Supabase takes it out of the address).
 const LANDING = { hash: new URLSearchParams(location.hash.slice(1)), q: new URLSearchParams(location.search) };
@@ -27,6 +27,9 @@ const IC = {
   file: '<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/>',
   materials: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   back: '<path d="M15 5l-7 7 7 7"/>',
+  video: '<rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3"/>',
+  bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0"/>',
+  share: '<path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 13v6h14v-6"/>',
   download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
   dots: '<circle cx="5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="19" cy="12" r="1.6" fill="currentColor"/>',
@@ -119,6 +122,49 @@ function listen(ids) {
   St.channel.subscribe();
 }
 
+/* ---------- live class ---------- */
+const isLive = (c) => !!c?.live_url && c.live_since && Date.now() - new Date(c.live_since).getTime() < 6 * 3600e3;
+const joinUrl = (c) => (c.live_url.includes("meet.jit.si") ? `${c.live_url}#userInfo.displayName=${encodeURIComponent(JSON.stringify(myName()))}` : c.live_url);
+const liveBanner = (c, withCode) => (isLive(c) ? `<a class="livejoin" href="${esc(joinUrl(c))}" target="_blank" rel="noopener" style="--c:${esc(c.color || "#24574b")}"><span class="livedot"></span><span class="lj"><b>${withCode ? esc(c.code) + " is live: " : ""}${esc(c.live_title || "Class meeting")}</b><small>${esc(c.teacher_name || "Your teacher")} started it at ${fmt(c.live_since, { hour: "numeric", minute: "2-digit" })}. Tap to join.</small></span><span class="btn sm chalk">${svg("video")}Join</span></a>` : "");
+
+/* ---------- phone notifications ---------- */
+const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const pushOK = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+const PUSH = { on: false };
+async function pushState() {
+  if (!pushOK) return (PUSH.on = false);
+  const reg = await navigator.serviceWorker.getRegistration();
+  PUSH.on = !!(reg && (await reg.pushManager.getSubscription()) && Notification.permission === "granted");
+  return PUSH.on;
+}
+const b64u = (s) => { const p = "=".repeat((4 - (s.length % 4)) % 4), b = atob((s + p).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from(b, (c) => c.charCodeAt(0)); };
+async function enablePush() {
+  if (isIOS && !standalone) return iosSteps();
+  if (!pushOK) return notify("err", "This browser can't show notifications", "Use Chrome on Android, or add Guro to the Home Screen on iPhone.", 7000);
+  const perm = await Notification.requestPermission();
+  if (perm !== "granted") return notify("err", "Notifications are blocked", "Allow notifications for this site in your phone's or browser's settings, then try again.", 8000);
+  const reg = await navigator.serviceWorker.register("/sw.js");
+  await navigator.serviceWorker.ready;
+  const sub = (await reg.pushManager.getSubscription()) || (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u(VAPID_PUBLIC) }));
+  const j = sub.toJSON();
+  const { error } = await sb.rpc("save_push_sub", { p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth });
+  if (error) throw error;
+  PUSH.on = true; localStorage.removeItem("guro-push-later");
+  render(); notify("ok", "Notifications are on", "You'll get messages, announcements, new work, grades and live classes on this device.", 6000);
+}
+async function disablePush() {
+  const reg = await navigator.serviceWorker.getRegistration(), sub = reg && (await reg.pushManager.getSubscription());
+  if (sub) { await sb.from("push_subs").delete().eq("endpoint", sub.endpoint); await sub.unsubscribe(); }
+  PUSH.on = false; render(); notify("ok", "Notifications are off", "On this device.");
+}
+function iosSteps() {
+  openSheet(`<h2>Get notifications on iPhone</h2><p class="small mute">iPhones only allow notifications from apps on the Home Screen. It takes a few seconds:</p>
+    <ol class="steps"><li>Tap the <b>Share</b> button ${svg("share")} at the bottom of Safari.</li><li>Scroll down and tap <b>Add to Home Screen</b>, then <b>Add</b>.</li><li>Open <b>Guro</b> from your Home Screen and sign in.</li><li>Tap <b>Turn on notifications</b> there.</li></ol>
+    <button class="btn wide" data-act="closesheet">Got it</button>`);
+}
+const pushCard = () => (St.user && !PUSH.on && !localStorage.getItem("guro-push-later") && (pushOK || isIOS) ? `<div class="pushcard">${svg("bell")}<div><b>Get notified on your phone</b><small>New messages, announcements, work, grades and live classes, even when Guro is closed.</small></div><div class="row nowrap"><button class="btn sm pri" data-act="pushon">Turn on</button><button class="btn sm" data-act="pushlater">Later</button></div></div>` : "");
+
 /* ---------- screens ---------- */
 function classes() {
   const due = dueList(), unread = St.classes.reduce((n, c) => n + unreadOf(c.id), 0);
@@ -127,6 +173,8 @@ function classes() {
   return `<section class="welcome"><div><div class="hi">Hi, ${esc(first)}!</div><h1>${nothing ? "Let's join your first class" : `You have ${St.classes.length} class${St.classes.length === 1 ? "" : "es"}`}</h1>
     <p>${nothing ? "Ask your teacher for the class code, then enter it with your student number." : due.length ? `Next to hand in: <b>${esc(due[0].title)}</b>${due[0].due_at ? `, due ${fmt(due[0].due_at, { weekday: "short", month: "short", day: "numeric" })}` : ""}` : "You're all caught up. Nice work!"}</p></div>
     ${nothing ? "" : `<div class="stats"><a href="#classes" class="stat"><b>${due.length}</b><span>to hand in</span></a><a href="#news" class="stat"><b>${St.posts.length}</b><span>new posts</span></a><span class="stat ${unread ? "hot" : ""}"><b>${unread}</b><span>new messages</span></span></div>`}</section>
+  ${St.classes.filter(isLive).map((c) => liveBanner(c, true)).join("")}
+  ${pushCard()}
   ${(() => { const soon = dueSoon().sort((a, b) => a.due - b.due); return soon.length ? `<a class="duesoon" href="#news">${svg("clock")}<span><b>Due soon:</b> ${soon.slice(0, 2).map((x) => `${esc(x.a.title)} (${esc(x.c.code)}, ${relDue(x.due)})`).join(" · ")}${soon.length > 2 ? ` and ${soon.length - 2} more` : ""}</span></a>` : ""; })()}
   ${nothing ? joinCard() : `<div class="sechead"><h2>My classes</h2><button class="btn sm" data-act="refresh">${svg("refresh")}Refresh</button></div>
   ${St.classes.length + St.pending.length > 1 ? searchBox("csearch", St.q, "Search classes or teachers") : ""}
@@ -136,7 +184,7 @@ function classCard(c) {
   const g = latestGrade(c.id), d = g?.data, fail = d && d.pct !== null && d.pct < d.pass;
   const todo = dueList().filter((a) => a.class_id === c.id).length, un = unreadOf(c.id);
   return `<a class="ccard" href="#class/${c.id}/grades" data-s="${esc([c.code, c.title, c.section, c.teacher_name].join(" ").toLowerCase())}" style="--c:${esc(c.color || "#24574b")}">
-    <div class="cban"><div><span class="ccode">${esc(c.code)}</span><span class="csec">${esc(c.section)}</span></div>${un ? `<em class="badge">${un}</em>` : ""}</div>
+    <div class="cban"><div><span class="ccode">${esc(c.code)}</span><span class="csec">${esc(c.section)}</span></div>${isLive(c) ? '<em class="livepill"><span class="livedot"></span>LIVE</em>' : un ? `<em class="badge">${un}</em>` : ""}</div>
     <div class="cbody"><h3>${esc(c.title)}</h3><div class="teacher">${avatar(c.teacher_avatar, c.teacher_name, "xs")}<span>${esc(c.teacher_name || "Your teacher")}</span></div>
     ${c.schedule || c.room ? `<div class="meta">${svg("clock")}<span>${[c.schedule, c.room].filter(Boolean).map(esc).join(" · ")}</span></div>` : ""}</div>
     <div class="cfoot"><span class="pill ${d ? (fail ? "bad" : "ok") : ""}">${d ? `${svg("grades")}${esc(d.final?.grade || d.grade)} · ${esc(d.final ? "Final" : g.term)}` : "No grade yet"}</span>${todo ? `<span class="pill warn">${svg("work")}${todo} to do</span>` : ""}${un ? `<span class="pill blue">${svg("chat")}${un} new</span>` : ""}</div></a>`;
@@ -207,6 +255,7 @@ function profile() {
     <button class="btn sm" data-act="joinform" style="margin-top:12px">+ Join a class</button></section>
   <section class="card"><h3>Settings</h3>
     <div class="setrow"><span>Dark mode</span><button class="switch ${dark ? "on" : ""}" data-act="theme" role="switch" aria-checked="${dark}" aria-label="Dark mode"><i></i></button></div>
+    <div class="setrow"><span>Phone notifications${PUSH.on ? "" : isIOS && !standalone ? '<small class="block mute">Add Guro to your Home Screen first</small>' : ""}</span><button class="switch ${PUSH.on ? "on" : ""}" data-act="${PUSH.on ? "pushoff" : "pushon"}" role="switch" aria-checked="${PUSH.on}" aria-label="Phone notifications"><i></i></button></div>
     <div class="setrow"><span>Password</span><button class="btn sm" data-act="pwform">Change</button></div>
     <div class="setrow"><span>Guro shows only your own grades and work.</span></div></section>
   <button class="btn wide out" data-act="signout">Sign out</button>`;
@@ -246,6 +295,7 @@ function room() {
   return `<a class="back" href="#classes">${svg("back")}All classes</a>
   <section class="rhead" style="--c:${esc(c.color || "#24574b")}"><div class="ccode">${esc(c.code)} · ${esc(c.section)}</div><h1>${esc(c.title)}</h1>
     <div class="rmeta"><span class="teacher">${avatar(c.teacher_avatar, c.teacher_name, "xs")}${esc(c.teacher_name || "Your teacher")}</span>${c.schedule || c.room ? `<span class="meta">${svg("clock")}${[c.schedule, c.room].filter(Boolean).map(esc).join(" · ")}</span>` : ""}</div></section>
+  ${liveBanner(c)}
   <nav class="rtabs">${tabs.map(([k, l, n]) => `<a href="#class/${c.id}/${k}" class="${St.rtab === k ? "on" : ""}">${svg(k)}${l}${n ? `<em>${n}</em>` : ""}</a>`).join("")}</nav>
   <div class="rbody">${{ grades: roomGrades, work: roomWork, materials: roomMaterials, chat: roomChat }[St.rtab](c)}</div>`;
 }
@@ -498,6 +548,9 @@ document.addEventListener("click", async (e) => {
   switch (d.act) {
     case "joinform": return openSheet(`<h2>Join a class</h2><p class="small mute">Ask your teacher for the class code. Use your student number exactly as the school gave it. Your teacher approves you before the class opens.</p>${joinFields()}`);
     case "closesheet": return closeSheet();
+    case "pushon": return busy(t, "", async () => { try { await enablePush(); } catch (x) { notify("err", "Couldn't turn on notifications", errText(x), 7000); } });
+    case "pushoff": return busy(t, "", disablePush);
+    case "pushlater": localStorage.setItem("guro-push-later", "1"); render(); return notify("info", "You can turn them on later", "In Profile → Settings.");
     case "msgmenu": return openMsgMenu(d.id, t);
     case "reply": closeMenus(); return startReply(St.msgs.find((x) => x.id === d.id));
     case "cancelcompose": St.reply = null; St.edit = null; return render();
@@ -722,6 +775,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) chec
     await sb.auth.signOut({ scope: "local" }); St.user = null;
     return messageScreen("Email confirmed", "Your Guro teacher account is ready. Go back to <b>Guro on your computer</b> and sign in. You can close this page.");
   }
+  if (pushOK) { try { await navigator.serviceWorker.register("/sw.js"); await pushState(); } catch { /* notifications just stay off */ } }
   if (St.user) { try { await loadAll(); } catch (e) { notify("err", "Couldn't load your classes", errText(e), 7000); } }
   render();
   if (kind === "signup" && St.user) notify("ok", "Email confirmed", "Your account is ready. Now join your class with its code.", 6000);
