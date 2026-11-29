@@ -7,6 +7,9 @@ import "./web.css";
 import { createClient } from "@supabase/supabase-js";
 import { SUPABASE_URL, SUPABASE_KEY, MAX_FILE_MB } from "../src/shared/config.js";
 
+// What a link from an email brought with it (read before Supabase takes it out of the address).
+const LANDING = { hash: new URLSearchParams(location.hash.slice(1)), q: new URLSearchParams(location.search) };
+const HERE = location.origin + location.pathname;
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true, storageKey: "guro-student-auth" } });
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -146,14 +149,61 @@ function authScreen() {
     if (!/^\S+@\S+\.\S+$/.test(email)) return show("Enter a valid email.");
     if (mode === "up" && pw.length < 8) return show("Use a password of at least 8 characters.");
     busy($("abtn"), mode === "up" ? "Creating account" : "Signing in", async () => {
-      const r = mode === "up" ? await sb.auth.signUp({ email, password: pw }) : await sb.auth.signInWithPassword({ email, password: pw });
-      if (r.error) return show(r.error.message === "Invalid login credentials" ? "The email or password is wrong." : r.error.message.includes("already registered") ? "That email already has an account. Choose Sign in." : r.error.message);
-      if (!r.data.session) return show("Check your email and tap the confirmation link, then sign in.");
+      const r = mode === "up" ? await sb.auth.signUp({ email, password: pw, options: { emailRedirectTo: HERE } }) : await sb.auth.signInWithPassword({ email, password: pw });
+      if (r.error) {
+        const m = r.error.message || "";
+        if (/not confirmed/i.test(m)) return checkEmail(email, true);
+        return show(m === "Invalid login credentials" ? "The email or password is wrong." : /already registered/i.test(m) ? "That email already has an account. Choose Sign in." : /rate limit/i.test(m) ? "Too many emails were sent just now. Wait a few minutes and try again." : m);
+      }
+      if (!r.data.session) return checkEmail(email, false);
       St.user = r.data.user;
       await loadAll(); render();
       notify("ok", mode === "up" ? "Account created" : "Welcome back!", mode === "up" ? "Now join your class with its code." : "");
     });
   };
+}
+
+/* ---------- email confirmation, password reset and links from email ---------- */
+function checkEmail(email, notYet) {
+  mode = "in";
+  $("app").innerHTML = `<div class="auth"><div class="board"><div class="mark">${MARK}</div><h1>${notYet ? "Confirm your email first" : "Check your email"}</h1><p>${notYet ? "Your account isn't confirmed yet." : "Your account is almost ready."} We sent a link to <b>${esc(email)}</b>. Open it and tap <b>Confirm</b>, then come back here and sign in.</p></div>
+  <div class="card small mute">Can't find it? Look in Spam or Promotions. The link works once.</div>
+  <button class="btn pri wide" data-act="tosignin">I've confirmed, sign in</button>
+  <button class="btn wide" data-act="resend" data-email="${esc(email)}">Send the email again</button></div>`;
+}
+async function resend(email, btn) {
+  busy(btn, "Sending", async () => {
+    const { error } = await sb.auth.resend({ type: "signup", email, options: { emailRedirectTo: HERE } });
+    if (error) return notify("err", "Couldn't send it", /rate limit|seconds/i.test(error.message) ? "Wait a minute before asking for another email." : errText(error));
+    notify("ok", "Email sent", `Check ${email} for the new link.`);
+  });
+}
+function messageScreen(title, body, button = "") {
+  $("app").innerHTML = `<div class="auth"><div class="board"><div class="mark">${MARK}</div><h1>${title}</h1><p>${body}</p></div>${button}</div>`;
+}
+function newPasswordScreen(forTeacher) {
+  $("app").innerHTML = `<div class="auth"><div class="board"><div class="mark">${MARK}</div><h1>Choose a new password</h1><p>Type it twice. Use at least 8 characters.</p></div>
+  <form id="pwform" novalidate><label>New password<input id="p1" type="password" autocomplete="new-password"></label><label>Type it again<input id="p2" type="password" autocomplete="new-password"></label><div class="err" id="perr" hidden></div><button class="btn pri wide" id="pbtn" type="submit">Save new password</button></form></div>`;
+  $("pwform").onsubmit = (e) => {
+    e.preventDefault();
+    const a = $("p1").value, b = $("p2").value, err = $("perr");
+    const show = (m) => { err.textContent = m; err.hidden = false; };
+    if (a.length < 8) return show("Use at least 8 characters.");
+    if (a !== b) return show("The two passwords don't match.");
+    busy($("pbtn"), "Saving", async () => {
+      const { error } = await sb.auth.updateUser({ password: a });
+      if (error) return show(/different from the old/i.test(error.message) ? "Choose a password different from your old one." : errText(error));
+      notify("ok", "Password changed", forTeacher ? "Sign in to Guro on your computer with it." : "You're signed in.");
+      if (forTeacher) { await sb.auth.signOut({ scope: "local" }); return messageScreen("Password changed", "Go back to <b>Guro on your computer</b> and sign in with your new password. You can close this page."); }
+      St.user = (await sb.auth.getUser()).data.user; await loadAll(); render();
+    });
+  };
+}
+function linkError() {
+  const code = LANDING.hash.get("error_code") || LANDING.q.get("error_code"), d = LANDING.hash.get("error_description") || LANDING.q.get("error_description");
+  if (!code && !d) return false;
+  notify("err", "That link didn't work", code === "otp_expired" ? "It has expired or was already used. Sign in, and ask for a new email if you need one." : (d || "").replace(/\+/g, " "), 9000);
+  return true;
 }
 
 /* ---------- events ---------- */
@@ -162,6 +212,8 @@ document.addEventListener("click", async (e) => {
   if (!t) return;
   const d = t.dataset;
   if (d.mode) { mode = d.mode; return authScreen(); }
+  if (d.act === "tosignin") { mode = "in"; return authScreen(); }
+  if (d.act === "resend") return resend(d.email, t);
   if (d.tab) { St.tab = d.tab; render(); scrollTo(0, 0); return; }
   if (d.chat) { St.chat = d.chat; return render(); }
   if (d.mat || d.work) return busy(t, "Opening", async () => { const { data, error } = await sb.storage.from(d.mat ? "materials" : "work").createSignedUrl(d.mat || d.work, 600); if (error) throw error; window.open(data.signedUrl, "_blank", "noopener"); });
@@ -185,7 +237,7 @@ document.addEventListener("click", async (e) => {
     case "theme": { const dk = !document.documentElement.classList.contains("dark"); document.documentElement.classList.toggle("dark", dk); document.documentElement.classList.toggle("light", !dk); localStorage.setItem("guro-student-theme", dk ? "dark" : "light"); return render(); }
     case "refresh": return busy(t, "Refreshing", async () => { await loadAll(); render(); notify("ok", "Up to date"); });
     case "signout": await sb.auth.signOut(); St.user = null; return render();
-    case "forgot": { const email = $("a_email").value.trim(); if (!email) return notify("err", "Enter your email first"); const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname }); return error ? notify("err", "Couldn't send", errText(error)) : notify("ok", "Check your email", "We sent a link to reset your password."); }
+    case "forgot": { const email = $("a_email").value.trim(); if (!email) return notify("err", "Enter your email first"); const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: HERE }); return error ? notify("err", "Couldn't send", errText(error)) : notify("ok", "Check your email", "We sent a link to reset your password."); }
   }
 });
 document.addEventListener("change", async (e) => {
@@ -218,10 +270,20 @@ document.addEventListener("keydown", (e) => { if (e.target.id === "msgin" && e.k
 (async function start() {
   const th = localStorage.getItem("guro-student-theme");
   if (th) document.documentElement.classList.add(th);
+  const kind = LANDING.hash.get("type"), forTeacher = LANDING.q.get("for") === "teacher";
   const { data } = await sb.auth.getSession();
+  if (location.hash || location.search) history.replaceState(null, "", HERE);
   St.user = data.session?.user || null;
+  if (linkError()) { St.user = null; return render(); }
+  if (kind === "recovery" && St.user) return newPasswordScreen(forTeacher);
+  if (forTeacher && St.user) {
+    // A teacher confirming their email: they use the desktop app, not this site.
+    await sb.auth.signOut({ scope: "local" }); St.user = null;
+    return messageScreen("Email confirmed", "Your Guro teacher account is ready. Go back to <b>Guro on your computer</b> and sign in. You can close this page.");
+  }
   if (St.user) { try { await loadAll(); } catch (e) { notify("err", "Couldn't load your classes", errText(e), 7000); } }
   render();
-  sb.auth.onAuthStateChange((ev, session) => { if (ev === "SIGNED_OUT") { St.user = null; render(); } if (ev === "PASSWORD_RECOVERY") { const pw = prompt("Type a new password (at least 8 characters)"); if (pw && pw.length >= 8) sb.auth.updateUser({ password: pw }).then(({ error }) => notify(error ? "err" : "ok", error ? "Couldn't change it" : "Password changed", error ? errText(error) : "")); } void session; });
+  if (kind === "signup" && St.user) notify("ok", "Email confirmed", "Your account is ready. Now join your class with its code.", 6000);
+  sb.auth.onAuthStateChange((ev) => { if (ev === "SIGNED_OUT") { St.user = null; render(); } if (ev === "PASSWORD_RECOVERY") newPasswordScreen(false); });
   addEventListener("focus", () => { if (St.user) loadAll().then(render).catch(() => {}); });
 })();

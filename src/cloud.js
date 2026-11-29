@@ -2,7 +2,7 @@
 // Guro works offline; this runs whenever the computer is online.
 
 import { createClient } from "@supabase/supabase-js";
-import { SUPABASE_URL, SUPABASE_KEY } from "./shared/config.js";
+import { SUPABASE_URL, SUPABASE_KEY, STUDENT_SITE } from "./shared/config.js";
 import { call, D, all, byId, save, saveMany, kv, kvSet } from "./db.js";
 import { snapshot, attendanceOf } from "./grades.js";
 import { days1, hm } from "./ui.js";
@@ -47,10 +47,21 @@ async function claimComputer(userId) {
   await kvSet("owner", userId);
 }
 
+// Links in emails open the student website, which tells a teacher to come back to the app.
+const TEACHER_LINK = STUDENT_SITE.replace(/\/?$/, "/") + "?for=teacher";
+const authError = (e) => {
+  const m = e?.message || String(e);
+  if (m === "Invalid login credentials") return new Error("The email or password is wrong.");
+  if (/rate limit/i.test(m)) return new Error("Too many emails were sent just now. Wait a few minutes and try again.");
+  if (/not confirmed/i.test(m)) return Object.assign(new Error("Confirm your email first: open the link we sent you, then sign in here."), { unconfirmed: true });
+  return e;
+};
+
 export async function signUp({ email, password, name, school }) {
-  const { data, error } = await sb.auth.signUp({ email, password, options: { data: { name, school } } });
-  if (error) throw error;
-  if (!data.session) throw new Error("Check your email and click the confirmation link, then sign in here.");
+  const { data, error } = await sb.auth.signUp({ email, password, options: { data: { name, school }, emailRedirectTo: TEACHER_LINK } });
+  if (error) throw authError(error);
+  // Email confirmation is on: the account exists but can't be used until the link is opened.
+  if (!data.session) return { pending: true, email };
   await claimComputer(data.user.id);
   const { data: row, error: e2 } = await sb.rpc("ensure_teacher", { p_name: name, p_school: school });
   if (e2) throw e2;
@@ -60,9 +71,10 @@ export async function signUp({ email, password, name, school }) {
 
 export async function signIn({ email, password }) {
   const { data, error } = await sb.auth.signInWithPassword({ email, password });
-  if (error) throw new Error(error.message === "Invalid login credentials" ? "The email or password is wrong." : error.message);
+  if (error) throw authError(error);
   await claimComputer(data.user.id);
-  const { data: row, error: e2 } = await sb.rpc("ensure_teacher", { p_name: kv("account")?.name || "", p_school: kv("account")?.school || "" });
+  const meta = data.user.user_metadata || {};
+  const { data: row, error: e2 } = await sb.rpc("ensure_teacher", { p_name: kv("account")?.name || meta.name || "", p_school: kv("account")?.school || meta.school || "" });
   if (e2) throw e2;
   await kvSet("account", toAccount(row, email));
   return kv("account");
@@ -74,8 +86,13 @@ export async function signOut() {
 }
 
 export async function resetPassword(email) {
-  const { error } = await sb.auth.resetPasswordForEmail(email);
-  if (error) throw error;
+  const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: TEACHER_LINK });
+  if (error) throw authError(error);
+}
+
+export async function resendConfirmation(email) {
+  const { error } = await sb.auth.resend({ type: "signup", email, options: { emailRedirectTo: TEACHER_LINK } });
+  if (error) throw /seconds/i.test(error.message) ? new Error("Wait a minute before asking for another email.") : authError(error);
 }
 
 export async function refreshAccount() {

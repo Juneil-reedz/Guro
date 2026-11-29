@@ -5,7 +5,7 @@ import "@fontsource/lexend/700.css";
 import "./styles.css";
 import { $, esc, icon, notify, fail, busy, flag, loading, openM, closeM, confirmBox, uid, val, sleep, todayISO, fmtDate, errText, hm } from "./ui.js";
 import { call, load, save, saveMany, remove, all, byId, ofClass, kv, kvSet, isDesktop, openPath, openUrl, D } from "./db.js";
-import { sb, SYNC, syncNow, signIn, signUp, signOut, resetPassword, accountActive, daysLeft, updateProfile, sendFeedback, fileUrl, downloadTo } from "./cloud.js";
+import { sb, SYNC, syncNow, signIn, signUp, signOut, resetPassword, resendConfirmation, accountActive, daysLeft, updateProfile, sendFeedback, fileUrl, downloadTo } from "./cloud.js";
 import { defaultComps, DEFAULT_TRANS, TERMS, termPct, transmute, compPct, finalPct, attendanceOf, atRisk, passing, snapshot } from "./grades.js";
 import * as V from "./views.js";
 import { S, MARK, classes, students, scoresOf, attOf } from "./views.js";
@@ -552,6 +552,7 @@ function showWelcome() {
     <label>Email<input id="u_email" type="email" autocomplete="email" autocapitalize="off"></label>
     <label>Password<input id="u_pw" type="password" autocomplete="new-password" placeholder="At least 8 characters"></label>
     <div class="field-err" id="uerr" hidden></div>
+    <div class="mailnote" id="mailnote" hidden><b id="mailtitle">Check your email</b><p id="mailtext"></p><button class="linkbtn" type="button" id="resend">Send the email again</button></div>
     <button class="btn pri" id="ubtn" type="submit" style="min-height:50px;font-size:16.5px">Create account</button>
     <button class="linkbtn" type="button" id="forgot" hidden>Forgot your password?</button>
    </form></div>`;
@@ -569,6 +570,14 @@ function showWelcome() {
   };
   w.querySelectorAll("[data-mode]").forEach((b) => (b.onclick = () => setMode(b.dataset.mode)));
   $("forgot").onclick = async () => { const em = val("u_email"); if (!em) return flag("u_email", "Enter your email first"); try { await resetPassword(em); notify("ok", "Check your email", "We sent a link to reset your password."); } catch (x) { fail(x); } };
+  const mailNote = (email, notYet) => {
+    $("mailtitle").textContent = notYet ? "Confirm your email first" : "Check your email";
+    $("mailtext").innerHTML = `We sent a link to <b>${esc(email)}</b>. Open it and click <b>Confirm</b>, then come back and click <b>Sign in</b>. Can't find it? Look in Spam.`;
+    $("mailnote").hidden = false; $("mailnote").dataset.email = email;
+  };
+  $("resend").onclick = () => busy($("resend"), "Sending", async () => {
+    try { await resendConfirmation($("mailnote").dataset.email); notify("ok", "Email sent", "Check your inbox for the new link."); } catch (x) { fail(x, "Couldn't send it"); }
+  });
   $("authform").onsubmit = (e) => {
     e.preventDefault();
     const err = $("uerr"); err.hidden = true;
@@ -580,12 +589,15 @@ function showWelcome() {
     busy($("ubtn"), mode === "up" ? "Creating your account" : "Signing in", async () => {
       try {
         const acc = mode === "up" ? await signUp({ email, password: pw, name: val("u_name"), school: val("u_school") }) : await signIn({ email, password: pw });
+        if (acc.pending) { setMode("in"); mailNote(email, false); return notify("ok", "Account created", "Confirm your email, then sign in.", 6000); }
+        $("mailnote").hidden = true;
         w.classList.add("hide");
         if (!location.hash) history.replaceState(null, "", "#today");
         await render();
         notify("ok", mode === "up" ? `Welcome to Guro, ${acc.name.split(" ")[0] || "teacher"}!` : "Welcome back!", acc.plan === "trial" ? `Your free trial runs until ${fmtDate(acc.trialEnds, { month: "long", day: "numeric" })}.` : "You're signed in.", 6000);
         syncNow().then(() => render(true));
       } catch (x) {
+        if (x.unconfirmed) { mailNote(email, true); return notify("err", "Confirm your email first", "Open the link we sent you, then sign in."); }
         const m = errText(x);
         show(/failed to fetch|network/i.test(m) ? "No internet connection. Connect once to create or sign in to your account; after that Guro works offline." : m.includes("already registered") ? "That email already has an account. Choose Sign in." : m);
       }
