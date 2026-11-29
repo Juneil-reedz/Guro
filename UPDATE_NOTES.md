@@ -1,1 +1,4 @@
-- The first version of Guro
+- Approve students: students who join with your class code wait until you approve them, and you see their photo and email first
+- Student photos next to each student's name
+- Shared files now appear under Materials in each class on the student app
+- New versions now show up by themselves

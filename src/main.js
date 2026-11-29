@@ -526,8 +526,19 @@ async function checkUpdate(quiet) {
     const u = await check({ timeout: 20000 });
     if (!u) { if (!quiet) notify("ok", "Guro is up to date", `You have the newest version, ${INFO.version}.`); return; }
     UPD.pending = u;
+    updateChip();
+    // Show the update right away the first time it's found, unless the teacher is in the middle of something.
+    if (UPD.shown !== u.version && !$("modal").classList.contains("open")) { UPD.shown = u.version; return showUpdate(); }
     notify("info", `Guro ${u.version} is available`, "Update now; it takes a minute.", 9000, { label: "Update now", run: showUpdate });
   } catch { if (!quiet) notify("err", "Couldn't check for updates", "Check the internet connection and try again."); }
+}
+// A "New version" button in the top bar stays until the update is installed.
+function updateChip() {
+  if (!UPD.pending || $("updchip")) return;
+  const b = document.createElement("button");
+  b.id = "updchip"; b.className = "btn sm chalk"; b.dataset.act = "update";
+  b.innerHTML = `${icon("sync")} Update to ${esc(UPD.pending.version)}`;
+  $("sync")?.before(b);
 }
 function showUpdate() {
   const u = UPD.pending; if (!u) return;
@@ -646,4 +657,5 @@ function remindTasks() {
   addEventListener("online", () => syncNow().then(() => render(true)));
   addEventListener("offline", () => { SYNC.state = "offline"; paintTop(); });
   setTimeout(() => checkUpdate(true), 5000);
+  setInterval(() => checkUpdate(true), 3 * 3600 * 1000);
 })();

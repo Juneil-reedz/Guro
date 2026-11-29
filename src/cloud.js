@@ -258,6 +258,14 @@ async function pull() {
     }
   }
   if (joinedNow.length) await saveMany("students", joinedNow, { sync: false });
+  // Photos students added on the student app (shown next to their name, and when approving).
+  if ((roster || []).some((r) => r.student_user)) {
+    const { data: pics } = await sb.rpc("teacher_student_photos");
+    const changed = [];
+    for (const x of pics || []) { const s = byId("students", x.roster_id); if (s && (s.photo || "") !== (x.avatar || "")) changed.push({ ...s, photo: x.avatar || "" }); }
+    for (const s of all("students")) if (s.photo && !(pics || []).some((x) => x.roster_id === s.id)) changed.push({ ...s, photo: "" });
+    if (changed.length) await saveMany("students", changed, { sync: false });
+  }
   // New messages.
   const { data: msgs, error: e2 } = await sb.from("messages").select("*").in("class_id", ids).gt("created_at", cur.messages || "1970-01-01").order("created_at").limit(1000);
   if (e2) throw e2;
@@ -308,7 +316,7 @@ export async function disconnectStudent(id) {
   const { error } = await sb.from("roster").update({ student_user: null, student_email: "", joined_at: null, approved: false }).eq("id", id);
   if (error) throw friendly(error) === "offline" ? new Error("You need internet to do this.") : error;
   const s = byId("students", id);
-  if (s) await save("students", { ...s, joined: false, pending: false, joinedEmail: "", joinedAt: null }, { sync: false });
+  if (s) await save("students", { ...s, joined: false, pending: false, joinedEmail: "", joinedAt: null, photo: "" }, { sync: false });
 }
 
 // Let a student who joined with the class code see the class.

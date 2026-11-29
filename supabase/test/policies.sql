@@ -161,6 +161,26 @@ do $$ begin if exists (select 1 from public.grades where class_id = '10000000-00
 select public.join_class('7KQ-24M', '2026-001');
 do $$ begin if (select count(*) from public.my_pending()) <> 1 then raise exception 'FAIL: rejoin should wait for approval again'; end if; end $$;
 select 'JOIN CHECKS PASSED' as result;
+-- Profile photos: only the student themselves and the teachers of classes they joined can see them.
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001', 'stu1@x.com');
+insert into public.profiles (display_name, avatar) values ('Bea B.', 'data:image/jpeg;base64,AAAA');
+select pg_temp.as_user('00000000-0000-0000-0000-000000000002', 'stu2@x.com');
+do $$ begin if (select count(*) from public.profiles) <> 0 then raise exception 'FAIL: student reads another student''s profile'; end if; end $$;
+do $$ begin
+  begin update public.profiles set avatar = 'x' where id = '00000000-0000-0000-0000-000000000001';
+    if (select count(*) from public.profiles) <> 0 then raise exception 'FAIL'; end if;
+  exception when insufficient_privilege then null; end;
+end $$;
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a', 'teacher@a.com');
+do $$ begin if (select count(*) from public.teacher_student_photos() where avatar like 'data:image%') <> 1 then raise exception 'FAIL: teacher can''t see the photo of a student in their class'; end if;
+  if (select count(*) from public.profiles) <> 0 then raise exception 'FAIL: teacher reads profiles table directly'; end if; end $$;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000ad', 'areedzgonzales@gmail.com');
+do $$ begin if (select count(*) from public.teacher_student_photos()) <> 0 then raise exception 'FAIL: someone without classes sees photos'; end if; end $$;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000002', 'stu2@x.com');
+do $$ begin if (select count(*) from public.class_photos('10000000-0000-0000-0000-000000000001')) <> 0 then raise exception 'FAIL: outsider sees class photos'; end if; end $$;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001', 'stu1@x.com');
+do $$ begin if (select count(*) from public.class_photos('10000000-0000-0000-0000-0000000000b1')) <> 1 then raise exception 'FAIL: class member can''t see class photos'; end if; end $$;
+select 'PROFILE CHECKS PASSED' as result;
 select 'ALL PRIVACY CHECKS PASSED' as result;
 select pg_temp.as_user('00000000-0000-0000-0000-000000000001', 'stu1@x.com');
 insert into public.feedback (sender, email, kind, body) values ('00000000-0000-0000-0000-000000000001', 'stu1@x.com', 'Idea', 'Dark mode please');

@@ -1,10 +1,16 @@
 import { defineConfig } from "vite";
 import { resolve } from "node:path";
 
+// Each build gets an id. The site checks /version.json now and then, and offers a refresh when a
+// newer build has been deployed, so students don't stay on an old version in an open tab.
+const BUILD = process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 12) || String(Date.now());
+
 // The student website and the admin page, deployed on Vercel (see vercel.json).
 export default defineConfig({
   root: "web",
   publicDir: "public",
+  define: { __BUILD__: JSON.stringify(BUILD) },
+  plugins: [{ name: "version-file", generateBundle() { this.emitFile({ type: "asset", fileName: "version.json", source: JSON.stringify({ build: BUILD }) }); } }],
   build: {
     outDir: resolve("dist-web"),
     emptyOutDir: true,

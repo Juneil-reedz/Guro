@@ -286,3 +286,4 @@ a.av{text-decoration:none}
 .pend{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 0;border-top:1px solid var(--line)}
 .pend:first-child{border-top:0}
 .pend .btn{white-space:nowrap}
+.av img{width:100%;height:100%;object-fit:cover;border-radius:inherit;display:block}.av:has(img){background:var(--panel)}

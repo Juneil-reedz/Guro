@@ -395,6 +395,42 @@ drop policy if exists "guro work delete" on storage.objects;
 create policy "guro work delete" on storage.objects for delete using (
   bucket_id = 'work' and (public.owns_class(((storage.foldername(name))[1])::uuid) or public.my_roster(((storage.foldername(name))[3])::uuid)));
 
+-- ---------- student profiles ----------
+-- A student's own name and photo. The photo is a small JPEG stored as a data URL (about 30 KB).
+create table if not exists public.profiles (
+  id uuid primary key default auth.uid() references auth.users (id) on delete cascade,
+  display_name text not null default '' check (length(display_name) <= 120),
+  avatar text not null default '' check (length(avatar) <= 300000),
+  updated_at timestamptz not null default now()
+);
+alter table public.profiles enable row level security;
+drop policy if exists "own profile read" on public.profiles;
+create policy "own profile read" on public.profiles for select using (id = auth.uid());
+drop policy if exists "own profile insert" on public.profiles;
+create policy "own profile insert" on public.profiles for insert with check (id = auth.uid());
+drop policy if exists "own profile update" on public.profiles;
+create policy "own profile update" on public.profiles for update using (id = auth.uid()) with check (id = auth.uid());
+
+-- A teacher sees the photo and name of each student account that joined one of their classes
+-- (waiting or approved), so they can tell it's really their student.
+create or replace function public.teacher_student_photos() returns table (roster_id uuid, display_name text, avatar text, updated_at timestamptz)
+language sql stable security definer set search_path = public as $$
+  select r.id, p.display_name, p.avatar, p.updated_at
+  from public.roster r
+  join public.classes c on c.id = r.class_id
+  join public.profiles p on p.id = r.student_user
+  where c.teacher_id = auth.uid() and not r.removed;
+$$;
+
+-- Photos of the people in one class (approved students), for the chat. Only members and the teacher can ask.
+create or replace function public.class_photos(p_class uuid) returns table (user_id uuid, avatar text)
+language sql stable security definer set search_path = public as $$
+  select r.student_user, p.avatar
+  from public.roster r join public.profiles p on p.id = r.student_user
+  where r.class_id = p_class and r.approved and not r.removed and p.avatar <> ''
+    and (public.in_class(p_class) or public.owns_class(p_class));
+$$;
+
 -- ---------- live chat ----------
 do $$ begin
   if exists (select 1 from pg_publication where pubname = 'supabase_realtime')
@@ -403,5 +439,5 @@ do $$ begin
   end if;
 end $$;
 
-grant execute on function public.ensure_teacher(text, text), public.join_class(text, text), public.my_pending(), public.admin_teachers(),
+grant execute on function public.ensure_teacher(text, text), public.join_class(text, text), public.my_pending(), public.teacher_student_photos(), public.class_photos(uuid), public.admin_teachers(),
   public.admin_set_plan(uuid, text, int, text), public.teacher_active(uuid), public.is_admin() to authenticated;
