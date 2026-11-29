@@ -373,3 +373,4 @@ html,body{overscroll-behavior-y:contain}
 .block{display:block}
 .steps{margin:4px 0 12px;padding-left:22px;line-height:1.9;font-size:15px}.steps svg{width:17px;height:17px;vertical-align:-3px}
 @media(prefers-reduced-motion:reduce){.livedot{animation:none}}
+.appjoin{margin:-6px 4px 0;font-size:12.5px}.appjoin a{color:var(--pri);font-weight:600}

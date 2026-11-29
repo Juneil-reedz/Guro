@@ -124,8 +124,12 @@ function listen(ids) {
 
 /* ---------- live class ---------- */
 const isLive = (c) => !!c?.live_url && c.live_since && Date.now() - new Date(c.live_since).getTime() < 6 * 3600e3;
-const joinUrl = (c) => (c.live_url.includes("meet.jit.si") ? `${c.live_url}#userInfo.displayName=${encodeURIComponent(JSON.stringify(myName()))}` : c.live_url);
-const liveBanner = (c, withCode) => (isLive(c) ? `<a class="livejoin" href="${esc(joinUrl(c))}" target="_blank" rel="noopener" style="--c:${esc(c.color || "#24574b")}"><span class="livedot"></span><span class="lj"><b>${withCode ? esc(c.code) + " is live: " : ""}${esc(c.live_title || "Class meeting")}</b><small>${esc(c.teacher_name || "Your teacher")} started it at ${fmt(c.live_since, { hour: "numeric", minute: "2-digit" })}. Tap to join.</small></span><span class="btn sm chalk">${svg("video")}Join</span></a>` : "");
+// Join in the browser. Without disableDeepLinking, Jitsi's page on a phone tries to open the Jitsi app, and
+// iPhone Safari answers "the address is invalid" when the app isn't installed.
+const isJitsi = (c) => c.live_url.includes("meet.jit.si");
+const joinUrl = (c) => (isJitsi(c) ? `${c.live_url}#userInfo.displayName=${encodeURIComponent(JSON.stringify(myName()))}&config.disableDeepLinking=true&config.prejoinConfig.enabled=true` : c.live_url);
+const appUrl = (c) => `${c.live_url}#userInfo.displayName=${encodeURIComponent(JSON.stringify(myName()))}`;
+const liveBanner = (c, withCode) => (isLive(c) ? `<a class="livejoin" href="${esc(joinUrl(c))}" target="_blank" rel="noopener" style="--c:${esc(c.color || "#24574b")}"><span class="livedot"></span><span class="lj"><b>${withCode ? esc(c.code) + " is live: " : ""}${esc(c.live_title || "Class meeting")}</b><small>${esc(c.teacher_name || "Your teacher")} started it at ${fmt(c.live_since, { hour: "numeric", minute: "2-digit" })}. Tap to join.</small></span><span class="btn sm chalk">${svg("video")}Join</span></a>${isJitsi(c) && /Android|iPhone|iPad|iPod/.test(navigator.userAgent) ? `<p class="small mute appjoin">Have the Jitsi Meet app? <a href="${esc(appUrl(c))}" target="_blank" rel="noopener">Join with the app instead</a>. Joining in the browser works without it.</p>` : ""}` : "");
 
 /* ---------- phone notifications ---------- */
 const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
