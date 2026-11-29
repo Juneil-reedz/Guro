@@ -101,14 +101,18 @@ language sql stable security definer set search_path = public as $$
   select exists (select 1 from public.classes x where x.id = c and x.teacher_id = auth.uid());
 $$;
 
+-- A student who joins waits until the teacher approves them; until then they see nothing from the class.
+alter table public.roster add column if not exists approved boolean not null default false;
+alter table public.roster add column if not exists student_email text not null default '';
+
 create or replace function public.in_class(c uuid) returns boolean
 language sql stable security definer set search_path = public as $$
-  select exists (select 1 from public.roster r where r.class_id = c and r.student_user = auth.uid() and not r.removed);
+  select exists (select 1 from public.roster r where r.class_id = c and r.student_user = auth.uid() and r.approved and not r.removed);
 $$;
 
 create or replace function public.my_roster(r uuid) returns boolean
 language sql stable security definer set search_path = public as $$
-  select exists (select 1 from public.roster x where x.id = r and x.student_user = auth.uid() and not x.removed);
+  select exists (select 1 from public.roster x where x.id = r and x.student_user = auth.uid() and x.approved and not x.removed);
 $$;
 
 create or replace function public.roster_class(r uuid) returns uuid
@@ -117,8 +121,6 @@ language sql stable security definer set search_path = public as $$
 $$;
 
 -- A student joins with the class code and their student number. The teacher's roster must have that number.
-alter table public.roster add column if not exists student_email text not null default '';
-
 create or replace function public.join_class(p_code text, p_student_no text) returns json
 language plpgsql security definer set search_path = public as $$
 declare c public.classes; r public.roster;
@@ -132,8 +134,17 @@ begin
     raise exception 'Another account already joined with this student number. Ask your teacher to reset it.';
   end if;
   update public.roster set student_user = auth.uid(), student_email = coalesce(auth.jwt() ->> 'email', ''), joined_at = coalesce(joined_at, now()), updated_at = now() where id = r.id;
-  return json_build_object('class_id', c.id, 'code', c.code, 'title', c.title, 'section', c.section, 'name', r.name);
+  return json_build_object('class_id', c.id, 'code', c.code, 'title', c.title, 'section', c.section, 'name', r.name, 'approved', coalesce(r.approved and r.student_user = auth.uid(), false));
 end $$;
+
+-- Classes a student asked to join that the teacher hasn't approved yet (only names, nothing else).
+create or replace function public.my_pending() returns table (class_id uuid, code text, title text, section text, teacher_name text, student_no text, joined_at timestamptz)
+language sql stable security definer set search_path = public as $$
+  select c.id, c.code, c.title, c.section, c.teacher_name, r.student_no, r.joined_at
+  from public.roster r join public.classes c on c.id = r.class_id
+  where r.student_user = auth.uid() and not r.approved and not r.removed and not c.archived
+  order by r.joined_at;
+$$;
 
 -- ---------- published grades ----------
 create table if not exists public.grades (
@@ -392,5 +403,5 @@ do $$ begin
   end if;
 end $$;
 
-grant execute on function public.ensure_teacher(text, text), public.join_class(text, text), public.admin_teachers(),
+grant execute on function public.ensure_teacher(text, text), public.join_class(text, text), public.my_pending(), public.admin_teachers(),
   public.admin_set_plan(uuid, text, int, text), public.teacher_active(uuid), public.is_admin() to authenticated;

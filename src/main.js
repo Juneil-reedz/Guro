@@ -5,7 +5,7 @@ import "@fontsource/lexend/700.css";
 import "./styles.css";
 import { $, esc, icon, notify, fail, busy, flag, loading, openM, closeM, confirmBox, uid, val, sleep, todayISO, fmtDate, errText, hm } from "./ui.js";
 import { call, load, save, saveMany, remove, all, byId, ofClass, kv, kvSet, isDesktop, openPath, openUrl, D } from "./db.js";
-import { sb, SYNC, syncNow, signIn, signUp, signOut, resetPassword, resendConfirmation, disconnectStudent, accountActive, daysLeft, updateProfile, sendFeedback, fileUrl, downloadTo } from "./cloud.js";
+import { sb, SYNC, syncNow, signIn, signUp, signOut, resetPassword, resendConfirmation, disconnectStudent, approveStudents, accountActive, daysLeft, updateProfile, sendFeedback, fileUrl, downloadTo } from "./cloud.js";
 import { defaultComps, DEFAULT_TRANS, TERMS, termPct, transmute, compPct, finalPct, attendanceOf, atRisk, passing, snapshot } from "./grades.js";
 import * as V from "./views.js";
 import { S, MARK, classes, students, scoresOf, attOf } from "./views.js";
@@ -208,6 +208,13 @@ async function action(act, t, d, e) {
       return notify("ok", "Saved", `${val("s_first")} ${val("s_last")}`);
     }
     case "delstu": return confirmBox("Remove this student from the class?", "Their scores and attendance in this class are removed too, and they lose access on the student app.", "Remove", async () => { const s = byId("students", d.id); await remove("students", s.id); afterChange(); await render(true); notify("ok", "Student removed", `${s.first} ${s.last}`); }, true);
+    case "approve": case "approveall": {
+      const ids = d.act === "approve" ? [d.id] : d.ids.split(",");
+      return busy(t, "Approving", async () => {
+        try { await approveStudents(ids); closeM(); await render(true); const s = byId("students", ids[0]); notify("ok", ids.length > 1 ? `${ids.length} students approved` : `${s.first} ${s.last} approved`, "They can now see this class on the student app."); } catch (x) { fail(x, "Couldn't approve"); }
+      });
+    }
+    case "deny": { const s = byId("students", d.id); return confirmBox(`Turn away ${s.joinedEmail || "this account"}?`, `It won't get into the class as ${s.first} ${s.last}. If it was a mistake, the real student can join again with the class code and their student number.`, "Turn away", async () => { await disconnectStudent(s.id); await render(true); notify("ok", "Turned away", `${s.first} ${s.last}'s place is free again.`); }, true); }
     case "unjoin": { const s = byId("students", d.id); return confirmBox(`Disconnect ${s.first} ${s.last} from the student app?`, `The account ${s.joinedEmail || ""} loses access to this class right away: grades, work and messages. The right student can then join again with the class code and student number.`, "Disconnect", async () => { await disconnectStudent(s.id); await render(true); notify("ok", "Disconnected", `${s.first} ${s.last} can join again with the class code.`); }, true); }
     case "msgstudent": { const s = byId("students", d.id); closeM(); S.msg.key = s.classId + "|" + s.id; location.hash = "messages"; return render(); }
 
@@ -633,8 +640,9 @@ function remindTasks() {
   SYNC.last = kv("lastSync");
   SYNC.state = navigator.onLine ? "idle" : "offline";
   paintTop();
-  syncNow().then((got) => { render(true); if (got?.messages) notify("info", `${got.messages} new message${got.messages > 1 ? "s" : ""}`, "From your students.", 5000, { label: "Open messages", run: () => (location.hash = "messages") }); });
-  setInterval(async () => { if (!kv("account")) return; const n = all("messages").length, w = all("submissions").length; const got = await syncNow(); if (all("messages").length !== n || all("submissions").length !== w) { render(true); if (got?.messages) notify("info", `${got.messages} new message${got.messages > 1 ? "s" : ""}`, "", 4000, { label: "Open", run: () => (location.hash = "messages") }); } }, 60000);
+  const pendingToast = (got) => { const p = got?.pending || []; if (p.length) notify("info", p.length > 1 ? `${p.length} students want to join` : `${p[0].first} ${p[0].last} wants to join`, "Approve them if they're really your students.", 7000, { label: "Review", run: () => (location.hash = "today") }); };
+  syncNow().then((got) => { render(true); pendingToast(got); if (got?.messages) notify("info", `${got.messages} new message${got.messages > 1 ? "s" : ""}`, "From your students.", 5000, { label: "Open messages", run: () => (location.hash = "messages") }); });
+  setInterval(async () => { if (!kv("account")) return; const n = all("messages").length, w = all("submissions").length; const got = await syncNow(); if (got?.pending?.length) { render(true); pendingToast(got); } if (all("messages").length !== n || all("submissions").length !== w) { render(true); if (got?.messages) notify("info", `${got.messages} new message${got.messages > 1 ? "s" : ""}`, "", 4000, { label: "Open", run: () => (location.hash = "messages") }); } }, 60000);
   addEventListener("online", () => syncNow().then(() => render(true)));
   addEventListener("offline", () => { SYNC.state = "offline"; paintTop(); });
   setTimeout(() => checkUpdate(true), 5000);

@@ -36,6 +36,22 @@ select pg_temp.as_user('00000000-0000-0000-0000-000000000001', 'stu1@x.com');
 do $$ begin if (select count(*) from public.classes) <> 0 then raise exception 'FAIL: student sees class before joining'; end if; end $$;
 select public.join_class('7kq24m', '2026-001');
 do $$ begin
+  if (select count(*) from public.classes) <> 0 then raise exception 'FAIL: student sees class before the teacher approves'; end if;
+  if (select count(*) from public.grades) <> 0 then raise exception 'FAIL: student sees grades before approval'; end if;
+  if (select count(*) from public.my_pending()) <> 1 then raise exception 'FAIL: pending class not listed'; end if;
+end $$;
+do $$ begin
+  begin insert into public.messages (class_id, roster_id, body) values ('10000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', 'let me in'); raise exception 'FAIL: pending student sent a message';
+  exception when insufficient_privilege then null; end;
+end $$;
+-- The student can't approve themselves.
+update public.roster set approved = true;
+do $$ begin if (select count(*) from public.classes) <> 0 then raise exception 'FAIL: student approved themselves'; end if; end $$;
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a', 'teacher@a.com');
+update public.roster set approved = true where id = '20000000-0000-0000-0000-000000000001';
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001', 'stu1@x.com');
+do $$ begin
+  if (select count(*) from public.my_pending()) <> 0 then raise exception 'FAIL: still pending after approval'; end if;
   if (select count(*) from public.classes) <> 1 then raise exception 'FAIL: student can''t see joined class'; end if;
   if (select count(*) from public.grades) <> 1 then raise exception 'FAIL: student should see exactly 1 grade, sees %', (select count(*) from public.grades); end if;
   if (select data->>'grade' from public.grades) <> '1.50' then raise exception 'FAIL: wrong grade'; end if;
@@ -110,6 +126,9 @@ insert into public.grades (roster_id, class_id, term, data) values ('20000000-00
 insert into public.messages (class_id, roster_id, body) values ('10000000-0000-0000-0000-0000000000b1', '20000000-0000-0000-0000-0000000000b1', 'Bea, please see me.');
 select pg_temp.as_user('00000000-0000-0000-0000-000000000001', 'stu1@x.com');
 select public.join_class('B5B-777', '2026-001');
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000b', 'teacher@b.com');
+update public.roster set approved = true where id = '20000000-0000-0000-0000-0000000000b1';
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001', 'stu1@x.com');
 do $$ begin
   if (select count(*) from public.classes) <> 2 then raise exception 'FAIL: shared student should see both classes'; end if;
   if (select string_agg(data->>'grade', ',' order by data->>'grade') from public.grades) <> '1.50,3.00' then raise exception 'FAIL: shared student should see both own grades'; end if;
@@ -136,10 +155,11 @@ do $$ begin
 end $$;
 select pg_temp.as_user('00000000-0000-0000-0000-00000000000a', 'teacher@a.com');
 do $$ begin if (select student_email from public.roster where id = '20000000-0000-0000-0000-000000000001') <> 'stu1@x.com' then raise exception 'FAIL: teacher can''t see which email joined'; end if; end $$;
-update public.roster set student_user = null, student_email = '', joined_at = null where id = '20000000-0000-0000-0000-000000000001';
+update public.roster set student_user = null, student_email = '', joined_at = null, approved = false where id = '20000000-0000-0000-0000-000000000001';
 select pg_temp.as_user('00000000-0000-0000-0000-000000000001', 'stu1@x.com');
 do $$ begin if exists (select 1 from public.grades where class_id = '10000000-0000-0000-0000-000000000001') then raise exception 'FAIL: disconnected account still sees grades'; end if; end $$;
 select public.join_class('7KQ-24M', '2026-001');
+do $$ begin if (select count(*) from public.my_pending()) <> 1 then raise exception 'FAIL: rejoin should wait for approval again'; end if; end $$;
 select 'JOIN CHECKS PASSED' as result;
 select 'ALL PRIVACY CHECKS PASSED' as result;
 select pg_temp.as_user('00000000-0000-0000-0000-000000000001', 'stu1@x.com');

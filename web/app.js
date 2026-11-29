@@ -35,7 +35,7 @@ async function busy(btn, label, fn) {
 }
 
 /* ---------- state ---------- */
-const St = { user: null, tab: "home", cls: null, chat: "teacher", roster: [], classes: [], posts: [], asg: [], subs: [], grades: [], msgs: [], unread: 0, channel: null };
+const St = { user: null, tab: "home", cls: null, view: "all", chat: "teacher", roster: [], pending: [], classes: [], posts: [], asg: [], subs: [], grades: [], msgs: [], unread: 0, channel: null };
 const myRoster = (cid) => St.roster.find((r) => r.class_id === cid);
 const clsOf = (id) => St.classes.find((c) => c.id === id);
 
@@ -43,7 +43,10 @@ async function loadAll() {
   const uid = St.user.id;
   const { data: roster, error } = await sb.from("roster").select("*").eq("student_user", uid).eq("removed", false);
   if (error) throw error;
-  St.roster = roster || [];
+  // Classes the teacher hasn't approved yet show as "waiting" with no content.
+  const { data: pend } = await sb.rpc("my_pending");
+  St.pending = pend || [];
+  St.roster = (roster || []).filter((r) => r.approved);
   const ids = St.roster.map((r) => r.class_id);
   if (!ids.length) { Object.assign(St, { classes: [], posts: [], asg: [], subs: [], grades: [], msgs: [] }); return; }
   const [c, p, a, s, g, m] = await Promise.all([
@@ -80,34 +83,50 @@ function listen(ids) {
 function home() {
   const me = St.roster[0];
   const due = St.asg.filter((a) => !a.deleted && !St.subs.some((s) => s.assignment_id === a.id) && (!a.due_at || new Date(a.due_at) > new Date(Date.now() - 3 * 86400000)));
-  if (!St.classes.length) return joinCard(true);
+  if (!St.classes.length) return waiting() + joinCard(!St.pending.length);
   return `<div class="hero"><div class="hi">Hi, ${esc((me?.name || "").split(" ")[0] || "there")}!</div><h1>${due.length ? `${due.length} thing${due.length > 1 ? "s" : ""} to hand in` : "You're all caught up"}</h1>${due[0] ? `<p>${esc(due[0].title)}${due[0].due_at ? " · due " + fmt(due[0].due_at) : ""}</p>` : "<p>New announcements from your teachers show up here.</p>"}</div>
   ${St.classes.map((c) => { const ps = St.posts.filter((p) => p.class_id === c.id && !p.deleted); return `<div class="card clscard" style="--c:${esc(c.color)}"><div class="code">${esc(c.code)} · ${esc(c.section)}</div><h3>${esc(c.title)}</h3><div class="small mute">${esc(c.teacher_name || "")}${c.schedule ? " · " + esc(c.schedule) : ""}${c.room ? " · " + esc(c.room) : ""}</div>
     ${ps.slice(0, 3).map((p) => `<div class="post"><div class="row between"><b>${esc(p.title)}</b><span class="small mute">${fmt(p.created_at, { month: "short", day: "numeric" })}</span></div>${p.body ? `<p class="small" style="margin-top:4px;white-space:pre-wrap">${esc(p.body)}</p>` : ""}${(p.files || []).map((f) => `<button class="att" data-mat="${esc(f.path)}">📄 ${esc(f.name)}</button>`).join("")}</div>`).join("") || '<p class="small mute post">No announcements yet.</p>'}</div>`; }).join("")}
-  ${joinCard(false)}`;
+  ${waiting()}${joinCard(false)}`;
+}
+function waiting() {
+  return (St.pending || []).map((p) => `<div class="card waitcard"><div class="code">${esc(p.code)} · ${esc(p.section)}</div><h3>${esc(p.title)}</h3><p class="small">${p.teacher_name ? esc(p.teacher_name) : "Your teacher"} needs to approve you first. You'll see announcements, grades and work here as soon as they do.</p><div class="row between" style="margin-top:10px"><span class="small mute">Student no. ${esc(p.student_no)}</span><button class="btn sm" data-act="refresh">Check again</button></div></div>`).join("");
 }
 function joinCard(first) {
   return `<div class="card ${first ? "" : "tint"}"><h2>${first ? "Join your first class" : "Join another class"}</h2><p class="small mute" style="margin-top:4px">Ask your teacher for the class code. Use your student number exactly as the school gave it.</p>
    <div style="display:grid;gap:10px;margin-top:12px"><input id="j_code" placeholder="Class code, e.g. 7KQ-24M" autocapitalize="characters"><input id="j_no" placeholder="Your student number"><button class="btn pri" data-act="join">Join class</button></div></div>`;
 }
-function picker() {
-  return St.classes.length > 1 ? `<select id="pickcls">${St.classes.map((c) => `<option value="${c.id}" ${c.id === St.cls ? "selected" : ""}>${esc(c.code)} · ${esc(c.title)}</option>`).join("")}</select>` : "";
+// A row of class chips (code and teacher) to switch between classes; "All" where an overview makes sense.
+const teacherShort = (n) => (n || "").replace(/^(prof\.?|professor|dr\.?|engr\.?|ma'?am|sir|mr\.?|ms\.?|mrs\.?|ustadh|ustadha)\s+/i, "").split(" ").slice(-1)[0];
+function picker(withAll) {
+  if (St.classes.length < 2) return "";
+  const cur = withAll ? St.view : St.cls;
+  return `<div class="chips">${withAll ? `<button data-pick="all" class="${cur === "all" ? "on" : ""}"><b>All classes</b><span>${St.classes.length} classes</span></button>` : ""}${St.classes.map((c) => `<button data-pick="${c.id}" class="${cur === c.id ? "on" : ""}" style="--c:${esc(c.color)}"><b>${esc(c.code)}</b><span>${esc(teacherShort(c.teacher_name) || c.section)}</span></button>`).join("")}</div>`;
+}
+function gradeOverview() {
+  return `<div class="card"><h2>Your grades</h2><p class="small mute" style="margin-top:2px">Latest grade each teacher has published. Tap a class for the details.</p><div style="margin-top:10px">${St.classes.map((c) => {
+    const r = myRoster(c.id), gs = St.grades.filter((g) => g.roster_id === r?.id), last = gs.find((g) => g.term === "Finals") || gs[0], d = last?.data;
+    const fail = d && d.pct !== null && d.pct < d.pass;
+    return `<button class="grow-row" data-pick="${c.id}" style="--c:${esc(c.color)}"><div><b>${esc(c.code)}</b> <span class="mute">${esc(c.title)}</span><div class="small mute">${esc(c.teacher_name || "")}</div></div><div class="gr ${fail ? "bad" : ""}">${d ? `${esc(d.final?.grade || d.grade)}<small>${esc(d.final ? "Final" : last.term)}</small>` : '<small>Not published</small>'}</div></button>`;
+  }).join("")}</div></div>`;
 }
 function grades() {
+  if (!St.classes.length) return joinCard(true);
+  if (St.classes.length > 1 && St.view === "all") return picker(true) + gradeOverview();
   const c = clsOf(St.cls);
   if (!c) return joinCard(true);
   const r = myRoster(c.id);
   const gs = St.grades.filter((g) => g.roster_id === r.id).sort((a, b) => (a.term === "Finals") - (b.term === "Finals"));
   const att = gs[gs.length - 1]?.data?.attendance;
-  return picker() + (gs.length ? gs.map((g) => { const d = g.data; const fail = d.pct !== null && d.pct < d.pass; return `<div class="card" style="text-align:center"><div class="small mute">${esc(c.code)} · ${esc(g.term)} grade</div><div class="big" style="margin:8px 0;color:${fail ? "var(--red)" : "var(--pri)"}">${esc(d.grade)}</div><div class="small mute">${d.pct === null ? "" : d.pct.toFixed(1) + "% · "}published ${fmt(g.published_at, { month: "short", day: "numeric" })}</div>${d.final ? `<div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line)"><div class="small mute">Final grade</div><div class="big" style="font-size:34px;margin-top:4px">${esc(d.final.grade)}</div></div>` : ""}</div>
+  return picker(St.classes.length > 1) + (gs.length ? gs.map((g) => { const d = g.data; const fail = d.pct !== null && d.pct < d.pass; return `<div class="card" style="text-align:center"><div class="small mute">${esc(c.code)} · ${esc(g.term)} grade</div><div class="big" style="margin:8px 0;color:${fail ? "var(--red)" : "var(--pri)"}">${esc(d.grade)}</div><div class="small mute">${d.pct === null ? "" : d.pct.toFixed(1) + "% · "}published ${fmt(g.published_at, { month: "short", day: "numeric" })}</div>${d.final ? `<div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line)"><div class="small mute">Final grade</div><div class="big" style="font-size:34px;margin-top:4px">${esc(d.final.grade)}</div></div>` : ""}</div>
     ${d.comps.map((cp) => `<div class="card"><div class="row between"><b>${esc(cp.name)}</b><span class="small mute">${cp.w}% of the grade</span></div><div class="row" style="margin-top:8px;flex-wrap:nowrap"><div class="meter"><i style="width:${cp.pct ?? 0}%"></i></div><b>${cp.pct === null ? "—" : cp.pct.toFixed(0) + "%"}</b></div><div class="small mute" style="margin-top:8px">${cp.items.map((it) => `${esc(it.name)}: ${it.score ?? "—"}/${it.max}`).join(" · ") || "No scores yet"}</div></div>`).join("")}`; }).join("")
     + (att ? `<div class="card"><div class="row between"><b>Attendance</b><span>${att.P + att.L + att.E} of ${att.total} meetings</span></div><div class="small mute" style="margin-top:4px">${att.A} absent · ${att.L} late · ${att.E} excused</div></div>` : "")
     : `<div class="card empty">Your teacher hasn't published grades for ${esc(c.code)} yet. They appear here once published.</div>`);
 }
 function work() {
-  const list = St.asg.filter((a) => !a.deleted && (!St.cls || St.classes.length < 2 || a.class_id === St.cls));
+  const list = St.asg.filter((a) => !a.deleted && (St.view === "all" || St.classes.length < 2 || a.class_id === St.cls));
   if (!St.classes.length) return joinCard(true);
-  return picker() + (list.map((a) => { const r = myRoster(a.class_id), s = St.subs.find((x) => x.assignment_id === a.id && x.roster_id === r?.id); const late = a.due_at && new Date() > new Date(a.due_at); return `<div class="card"><div class="row between"><b>${esc(a.title)}</b>${s ? (s.score !== null ? `<span class="tag ok">${s.score}/${a.max_score}</span>` : '<span class="tag ok">Handed in</span>') : late ? '<span class="tag bad">Past due</span>' : '<span class="tag warn">To do</span>'}</div><div class="small mute" style="margin-top:4px">${esc(clsOf(a.class_id)?.code || "")}${a.due_at ? " · due " + fmt(a.due_at) : ""} · ${a.max_score} points</div>${a.instructions ? `<p class="small" style="margin-top:8px;white-space:pre-wrap">${esc(a.instructions)}</p>` : ""}
+  return picker(true) + (list.map((a) => { const r = myRoster(a.class_id), s = St.subs.find((x) => x.assignment_id === a.id && x.roster_id === r?.id); const late = a.due_at && new Date() > new Date(a.due_at); return `<div class="card"><div class="row between"><b>${esc(a.title)}</b>${s ? (s.score !== null ? `<span class="tag ok">${s.score}/${a.max_score}</span>` : '<span class="tag ok">Handed in</span>') : late ? '<span class="tag bad">Past due</span>' : '<span class="tag warn">To do</span>'}</div><div class="small mute" style="margin-top:4px">${esc(clsOf(a.class_id)?.code || "")}${a.due_at ? " · due " + fmt(a.due_at) : ""} · ${a.max_score} points</div>${a.instructions ? `<p class="small" style="margin-top:8px;white-space:pre-wrap">${esc(a.instructions)}</p>` : ""}
     ${s ? `<div style="margin-top:8px">${(s.files || []).map((f) => `<button class="att" data-work="${esc(f.path)}">📄 ${esc(f.name)}</button>`).join("")}</div>${s.feedback ? `<p class="small" style="margin-top:8px"><b>Teacher:</b> ${esc(s.feedback)}</p>` : ""}${s.score === null ? `<label class="drop" style="margin-top:10px"><input type="file" data-up="${a.id}" multiple>Replace your work<span class="small">Up to ${MAX_FILE_MB} MB per file</span></label>` : ""}`
     : `<label class="drop" style="margin-top:12px"><input type="file" data-up="${a.id}" multiple><b>Tap to hand in your work</b><span class="small">PDF, Word, photos · up to ${MAX_FILE_MB} MB per file</span></label>`}</div>`; }).join("") || '<div class="card empty">No assignments yet.</div>');
 }
@@ -208,10 +227,11 @@ function linkError() {
 
 /* ---------- events ---------- */
 document.addEventListener("click", async (e) => {
-  const t = e.target.closest("[data-tab],[data-act],[data-mode],[data-chat],[data-mat],[data-work]");
+  const t = e.target.closest("[data-tab],[data-act],[data-mode],[data-chat],[data-mat],[data-work],[data-pick]");
   if (!t) return;
   const d = t.dataset;
   if (d.mode) { mode = d.mode; return authScreen(); }
+  if (d.pick) { if (d.pick === "all") St.view = "all"; else { St.cls = d.pick; St.view = d.pick; } render(); return scrollTo(0, 0); }
   if (d.act === "tosignin") { mode = "in"; return authScreen(); }
   if (d.act === "resend") return resend(d.email, t);
   if (d.tab) { St.tab = d.tab; render(); scrollTo(0, 0); return; }
@@ -222,7 +242,7 @@ document.addEventListener("click", async (e) => {
       const code = $("j_code").value.trim(), no = $("j_no").value.trim();
       if (!code) { $("j_code").classList.add("bad"); return notify("err", "Enter the class code"); }
       if (!no) { $("j_no").classList.add("bad"); return notify("err", "Enter your student number"); }
-      return busy(t, "Joining", async () => { const { data, error } = await sb.rpc("join_class", { p_code: code, p_student_no: no }); if (error) throw error; await loadAll(); St.cls = data.class_id; render(); notify("ok", `You joined ${data.code}`, `${data.title}. Welcome, ${data.name.split(" ")[0]}!`); });
+      return busy(t, "Joining", async () => { const { data, error } = await sb.rpc("join_class", { p_code: code, p_student_no: no }); if (error) throw error; await loadAll(); if (data.approved) { St.cls = data.class_id; render(); return notify("ok", `You're in ${data.code}`, `${data.title}. Welcome back, ${data.name.split(" ")[0]}!`); } St.tab = "home"; render(); notify("ok", "Request sent", `Your teacher will approve you for ${data.code}. Check back soon.`, 6000); });
     }
     case "send": {
       const body = $("msgin").value.trim(), c = clsOf(St.cls), r = myRoster(c.id);

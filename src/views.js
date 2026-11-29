@@ -36,6 +36,15 @@ export function nav(k) {
 }
 
 /* ---------- Today ---------- */
+const pendingOf = (cid) => students(cid).filter((s) => s.pending);
+function pendingRows(list, withClass) {
+  return list.map(({ c, s }) => `<div class="pend"><div class="stu" style="--c:${c.color}"><div class="av">${ini(s)}</div><div><b>${name(s)}</b><div class="small mute">${esc(s.no)}${withClass ? ` · ${esc(c.code)} ${esc(c.section)}` : ""} · signed in as <b>${esc(s.joinedEmail || "unknown")}</b></div></div></div><div class="row"><button class="btn sm pri" data-act="approve" data-id="${s.id}">Approve</button><button class="btn sm" data-act="deny" data-id="${s.id}">Not them</button></div></div>`).join("");
+}
+export function pendingCard(list, withClass) {
+  if (!list.length) return "";
+  return `<div class="card pendcard"><div class="row between"><div><h2>Waiting for your approval</h2><p>${list.length} student${list.length > 1 ? "s" : ""} joined with your class code. Approve only if the name and email are really your student's.</p></div>${list.length > 1 ? `<button class="btn sm" data-act="approveall" data-ids="${list.map((x) => x.s.id).join(",")}">Approve all ${list.length}</button>` : ""}</div><div style="margin-top:12px">${pendingRows(list, withClass)}</div></div>`;
+}
+
 export function today() {
   const acc = kv("account") || {};
   const now = new Date(), nowM = now.getHours() * 60 + now.getMinutes(), d = dayName();
@@ -59,6 +68,7 @@ export function today() {
   if (!classes().length) return `<section class="board"><div><div class="hi">${greet}${first ? ", " + esc(first) : ""}</div><h1>Welcome to Guro</h1><p>Start by adding your first class. Then add your students, and Guro keeps your class record, attendance and lessons in one place.</p></div><div class="row"><button class="btn chalk" data-act="newclass">+ Add your first class</button></div><div class="tray"></div></section>`;
   return `<section class="board"><div><div class="hi">${greet}${first ? ", " + esc(first) : ""}</div><h1>${todays.length ? `You have ${todays.length} class${todays.length > 1 ? "es" : ""} today` : "No classes today"}</h1><p>${now.toLocaleDateString("en-PH", { weekday: "long", month: "long", day: "numeric", year: "numeric" })}${next ? ` · Next: <b>${esc(next.code)}</b> at ${hm(next.start)}` : ""}</p></div>
    ${todays.length ? `<div class="row"><button class="btn chalk" data-act="quickatt" data-id="${(todays.find((c) => mins(c.end) > nowM) || todays[0]).id}">${icon("att")} Take attendance</button></div>` : ""}<div class="tray"></div></section>
+  ${pendingCard(classes().flatMap((c) => pendingOf(c.id).map((s) => ({ c, s }))), true)}
   <div class="kpis">
    <div class="card kpi"><div class="ic">${icon("cls")}</div><div class="n">${classes().length}</div><div class="l">Classes · ${total} students</div></div>
    <div class="card kpi ${risk.length ? "warn" : ""}"><div class="ic">${icon("warn")}</div><div class="n">${risk.length}</div><div class="l">At risk (failing or many absences)</div></div>
@@ -181,16 +191,16 @@ export function asgForm(c) {
 
 function studentsTab(c) {
   const sc = scoresOf(c.id), att = attOf(c.id), st = students(c.id);
-  return `<div class="row between"><p class="mute">${st.length} students, by last name. ${st.filter((s) => s.joined).length} joined the student app.</p><div class="row"><button class="btn sm" data-act="importstu" data-id="${c.id}">Paste a list</button><button class="btn sm pri" data-act="addstu" data-id="${c.id}">+ Add student</button></div></div>
+  return `${pendingCard(pendingOf(c.id).map((s) => ({ c, s })), false)}<div class="row between"><p class="mute">${st.length} students, by last name. ${st.filter((s) => s.joined).length} on the student app.</p><div class="row"><button class="btn sm" data-act="importstu" data-id="${c.id}">Paste a list</button><button class="btn sm pri" data-act="addstu" data-id="${c.id}">+ Add student</button></div></div>
   ${st.length ? `<div class="card"><div class="scroll"><table><tr><th>Student</th><th class="hide-sm">Student no.</th><th class="num">Midterm so far</th><th class="num">Attendance</th><th class="hide-sm">App</th><th></th></tr>
-  ${st.map((s) => { const p = termPct(c, "Midterm", sc[s.id]), a = attendanceOf(att, s.id); return `<tr class="click" data-stud="${s.id}"><td><div class="stu" style="--c:${c.color}"><div class="av">${ini(s)}</div><b>${name(s)}</b></div></td><td class="hide-sm">${esc(s.no)}</td><td class="num">${p === null ? "—" : p.toFixed(1) + "% · " + transmute(c, p)}</td><td class="num">${a.total ? Math.round(((a.P + a.L + a.E) / a.total) * 100) + "%" : "—"}</td><td class="hide-sm">${s.joined ? '<span class="tag ok">Joined</span>' : '<span class="tag">Not yet</span>'}</td><td>${p !== null && !passing(c, p) ? '<span class="tag bad">Failing</span>' : ""}${a.absentPct > (c.absLimit ?? 20) ? ' <span class="tag warn">Absences</span>' : ""}</td></tr>`; }).join("")}</table></div></div>`
+  ${st.map((s) => { const p = termPct(c, "Midterm", sc[s.id]), a = attendanceOf(att, s.id); return `<tr class="click" data-stud="${s.id}"><td><div class="stu" style="--c:${c.color}"><div class="av">${ini(s)}</div><b>${name(s)}</b></div></td><td class="hide-sm">${esc(s.no)}</td><td class="num">${p === null ? "—" : p.toFixed(1) + "% · " + transmute(c, p)}</td><td class="num">${a.total ? Math.round(((a.P + a.L + a.E) / a.total) * 100) + "%" : "—"}</td><td class="hide-sm">${s.joined ? '<span class="tag ok">Joined</span>' : s.pending ? '<span class="tag warn">Waiting for you</span>' : '<span class="tag">Not yet</span>'}</td><td>${p !== null && !passing(c, p) ? '<span class="tag bad">Failing</span>' : ""}${a.absentPct > (c.absLimit ?? 20) ? ' <span class="tag warn">Absences</span>' : ""}</td></tr>`; }).join("")}</table></div></div>`
   : empty("No students yet", "Add them one by one, or paste the class list from Excel or the Registrar's list.", `<div class="row"><button class="btn" data-act="importstu" data-id="${c.id}">Paste a list</button><button class="btn pri" data-act="addstu" data-id="${c.id}">+ Add student</button></div>`)}`;
 }
 
 export function studentDetail(c, s) {
   const sc = scoresOf(c.id)[s.id] || {}, a = attendanceOf(attOf(c.id), s.id);
   return `<div class="row between"><div class="stu" style="--c:${c.color}"><div class="av" style="width:48px;height:48px">${ini(s)}</div><div><h2>${esc(s.first)} ${esc(s.last)}</h2><div class="mute">${esc(s.no)} · ${esc(c.code)} ${esc(c.section)}</div></div></div><button class="btn sm" data-act="close">Close</button></div>
-   <div class="joinbox">${s.joined ? `<div><b>On the student app</b><div class="small mute">Joined as ${esc(s.joinedEmail || "a student account")}. If this isn't the student's own email, disconnect it and the right account can join again.</div></div><button class="btn sm danger" data-act="unjoin" data-id="${s.id}">Disconnect</button>` : `<div><b>Not on the student app yet</b><div class="small mute">They join with your class code and student number ${esc(s.no)}.</div></div>`}</div>
+   <div class="joinbox">${s.pending ? `<div><b>Waiting for your approval</b><div class="small mute">Joined as ${esc(s.joinedEmail || "a student account")}. Approve only if this is really your student.</div></div><div class="row" style="flex:none"><button class="btn sm pri" data-act="approve" data-id="${s.id}">Approve</button><button class="btn sm" data-act="deny" data-id="${s.id}">Not them</button></div>` : s.joined ? `<div><b>On the student app</b><div class="small mute">Joined as ${esc(s.joinedEmail || "a student account")}. If this isn't the student's own email, disconnect it and the right account can join again.</div></div><button class="btn sm danger" data-act="unjoin" data-id="${s.id}">Disconnect</button>` : `<div><b>Not on the student app yet</b><div class="small mute">They join with your class code and student number ${esc(s.no)}.</div></div>`}</div>
    ${TERMS.map((t) => { const p = termPct(c, t, sc); return `<div class="row between"><span>${t}</span><b style="font-size:20px">${p === null ? "—" : p.toFixed(1) + "% · " + transmute(c, p)}</b></div>`; }).join("")}
    <div class="row between"><span>Attendance</span><b>${a.P} present · ${a.L} late · ${a.A} absent · ${a.E} excused</b></div>
    <label>Private notes (only you see these)<textarea id="s_notes" placeholder="e.g. Talked to parent on Nov 20; needs to submit Lab 3.">${esc(s.notes || "")}</textarea></label>

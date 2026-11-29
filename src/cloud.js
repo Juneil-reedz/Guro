@@ -216,13 +216,18 @@ async function pull() {
   const ids = all("classes").filter((c) => !c.archived).map((c) => c.id);
   if (!ids.length) return { messages: 0, submissions: 0 };
   const cur = kv("cursor", {}) || {};
-  // Who has joined on the student app.
-  const { data: roster, error: e1 } = await sb.from("roster").select("id, student_user, student_email, joined_at").in("class_id", ids);
+  // Who has joined on the student app, and who is waiting for the teacher's approval.
+  const { data: roster, error: e1 } = await sb.from("roster").select("id, student_user, student_email, joined_at, approved").in("class_id", ids);
   if (e1) throw e1;
-  const joinedNow = [];
+  const joinedNow = [], newPending = [];
   for (const r of roster || []) {
     const s = byId("students", r.id);
-    if (s && (!!s.joined !== !!r.student_user || (s.joinedEmail || "") !== (r.student_email || ""))) joinedNow.push({ ...s, joined: !!r.student_user, joinedEmail: r.student_email || "", joinedAt: r.joined_at });
+    if (!s) continue;
+    const joined = !!r.student_user && r.approved, pending = !!r.student_user && !r.approved, email = r.student_email || "";
+    if (!!s.joined !== joined || !!s.pending !== pending || (s.joinedEmail || "") !== email) {
+      joinedNow.push({ ...s, joined, pending, joinedEmail: email, joinedAt: r.joined_at });
+      if (pending && !s.pending) newPending.push(s);
+    }
   }
   if (joinedNow.length) await saveMany("students", joinedNow, { sync: false });
   // New messages.
@@ -238,7 +243,7 @@ async function pull() {
   if (incoming.length) await saveMany("submissions", incoming, { sync: false });
   if (subs?.length) cur.submissions = subs[subs.length - 1].updated_at;
   await kvSet("cursor", cur);
-  return { messages: fresh.filter((m) => !m.fromTeacher).length, submissions: incoming.filter((s) => !s.seen).length };
+  return { messages: fresh.filter((m) => !m.fromTeacher).length, submissions: incoming.filter((s) => !s.seen).length, pending: newPending };
 }
 
 let running = null;
@@ -272,10 +277,17 @@ export function syncNow() {
 
 // Unlink the student-app account from a student, e.g. when someone else joined with their number.
 export async function disconnectStudent(id) {
-  const { error } = await sb.from("roster").update({ student_user: null, student_email: "", joined_at: null }).eq("id", id);
+  const { error } = await sb.from("roster").update({ student_user: null, student_email: "", joined_at: null, approved: false }).eq("id", id);
   if (error) throw friendly(error) === "offline" ? new Error("You need internet to do this.") : error;
   const s = byId("students", id);
-  if (s) await save("students", { ...s, joined: false, joinedEmail: "", joinedAt: null }, { sync: false });
+  if (s) await save("students", { ...s, joined: false, pending: false, joinedEmail: "", joinedAt: null }, { sync: false });
+}
+
+// Let a student who joined with the class code see the class.
+export async function approveStudents(ids) {
+  const { error } = await sb.from("roster").update({ approved: true }).in("id", ids);
+  if (error) throw friendly(error) === "offline" ? new Error("You need internet to approve students.") : friendly(error) === "expired" ? new Error("Your subscription has ended, so you can't approve students.") : error;
+  await saveMany("students", ids.map((id) => byId("students", id)).filter(Boolean).map((s) => ({ ...s, joined: true, pending: false })), { sync: false });
 }
 
 export async function fileUrl(bucket, path) {
