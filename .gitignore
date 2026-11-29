@@ -1,0 +1,10 @@
+node_modules/
+dist/
+dist-web/
+src-tauri/target/
+src-tauri/gen/
+.devdata/
+.vercel
+*.log
+.env
+.env.*

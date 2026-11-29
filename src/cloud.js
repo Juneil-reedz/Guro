@@ -1,0 +1,275 @@
+// The teacher's account, subscription and sync with the cloud (Supabase).
+// Guro works offline; this runs whenever the computer is online.
+
+import { createClient } from "@supabase/supabase-js";
+import { SUPABASE_URL, SUPABASE_KEY } from "./shared/config.js";
+import { call, D, all, byId, save, saveMany, kv, kvSet } from "./db.js";
+import { snapshot, attendanceOf } from "./grades.js";
+import { days1, hm } from "./ui.js";
+
+export const sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true, storageKey: "guro-teacher-auth" } });
+
+export const SYNC = { state: "idle", last: null, error: "", pending: 0, listeners: new Set() };
+const emit = () => SYNC.listeners.forEach((f) => f(SYNC));
+
+function friendly(e) {
+  const m = (e?.message || String(e || "")).toLowerCase();
+  if (m.includes("failed to fetch") || m.includes("network") || m.includes("load failed")) return "offline";
+  if (m.includes("row-level security") || m.includes("violates row-level")) return "expired";
+  return null;
+}
+
+/* ---------- account ---------- */
+
+export function accountActive(acc = kv("account")) {
+  if (!acc) return false;
+  if (acc.plan === "free") return true;
+  const now = Date.now();
+  return new Date(acc.trialEnds).getTime() > now || (acc.paidUntil && new Date(acc.paidUntil).getTime() > now);
+}
+export function daysLeft(acc = kv("account")) {
+  if (!acc || acc.plan === "free") return null;
+  const end = Math.max(new Date(acc.trialEnds).getTime(), acc.paidUntil ? new Date(acc.paidUntil).getTime() : 0);
+  return Math.ceil((end - Date.now()) / 86400000);
+}
+
+function toAccount(row, email) {
+  return { userId: row.id, email: row.email || email, name: row.name, school: row.school, plan: row.plan, trialEnds: row.trial_ends, paidUntil: row.paid_until, checkedAt: new Date().toISOString() };
+}
+
+async function claimComputer(userId) {
+  const owner = kv("owner");
+  const hasData = (D.docs.classes || []).length > 0;
+  if (owner && owner !== userId && hasData) {
+    await sb.auth.signOut();
+    throw new Error("This computer's Guro records belong to another teacher account. Sign in with that account.");
+  }
+  await kvSet("owner", userId);
+}
+
+export async function signUp({ email, password, name, school }) {
+  const { data, error } = await sb.auth.signUp({ email, password, options: { data: { name, school } } });
+  if (error) throw error;
+  if (!data.session) throw new Error("Check your email and click the confirmation link, then sign in here.");
+  await claimComputer(data.user.id);
+  const { data: row, error: e2 } = await sb.rpc("ensure_teacher", { p_name: name, p_school: school });
+  if (e2) throw e2;
+  await kvSet("account", toAccount(row, email));
+  return kv("account");
+}
+
+export async function signIn({ email, password }) {
+  const { data, error } = await sb.auth.signInWithPassword({ email, password });
+  if (error) throw new Error(error.message === "Invalid login credentials" ? "The email or password is wrong." : error.message);
+  await claimComputer(data.user.id);
+  const { data: row, error: e2 } = await sb.rpc("ensure_teacher", { p_name: kv("account")?.name || "", p_school: kv("account")?.school || "" });
+  if (e2) throw e2;
+  await kvSet("account", toAccount(row, email));
+  return kv("account");
+}
+
+export async function signOut() {
+  try { await sb.auth.signOut(); } catch { /* offline: the local sign-out below is enough */ }
+  await kvSet("account", null);
+}
+
+export async function resetPassword(email) {
+  const { error } = await sb.auth.resetPasswordForEmail(email);
+  if (error) throw error;
+}
+
+export async function refreshAccount() {
+  const { data: s } = await sb.auth.getSession();
+  if (!s.session) return null;
+  const { data, error } = await sb.from("teachers").select("*").eq("id", s.session.user.id).maybeSingle();
+  if (error) throw error;
+  if (data) await kvSet("account", { ...kv("account"), ...toAccount(data, s.session.user.email) });
+  return kv("account");
+}
+
+export async function updateProfile(name, school) {
+  const { data, error } = await sb.rpc("ensure_teacher", { p_name: name, p_school: school });
+  if (error) throw error;
+  await kvSet("account", { ...kv("account"), ...toAccount(data) });
+}
+
+export async function sendFeedback(kind, body, app) {
+  const { data: s } = await sb.auth.getSession();
+  if (!s.session) throw new Error("Sign in again to send this.");
+  const { error } = await sb.from("feedback").insert({ sender: s.session.user.id, email: s.session.user.email, kind, body, app });
+  if (error) throw error;
+}
+
+/* ---------- sync ---------- */
+
+const ORDER = ["classes", "students", "posts", "assignments", "submissions", "messages"];
+
+function b64ToBlob(b64) {
+  const bin = atob(b64);
+  const arr = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+  return new Blob([arr]);
+}
+const safeName = (n) => n.replace(/[^\w.\- ()]+/g, "_");
+
+async function pushPostFiles(post) {
+  let changed = false;
+  const files = [];
+  for (const f of post.files || []) {
+    if (f.remote || !f.path) { files.push(f); continue; }
+    const b64 = await call("read_file", { path: f.path });
+    const remote = `${post.classId}/${post.id}/${safeName(f.name)}`;
+    const { error } = await sb.storage.from("materials").upload(remote, b64ToBlob(b64), { upsert: true });
+    if (error) throw error;
+    files.push({ ...f, remote });
+    changed = true;
+  }
+  if (changed) await save("posts", { ...post, files }, { sync: false });
+  return files;
+}
+
+const row = {
+  classes: (c) => ({ id: c.id, code: c.code || "", title: c.title || "", section: c.section || "", schedule: `${days1(c.days)} ${hm(c.start)}–${hm(c.end)}`.trim(), room: c.room || "", color: c.color || "#24574b", term_label: c.termLabel || "", teacher_name: kv("account")?.name || "", join_code: c.joinCode, chat_locked: !!c.chatLocked, archived: !!(c.archived || c._deleted) }),
+  students: (s) => ({ id: s.id, class_id: s.classId, student_no: s.no, name: `${s.first} ${s.last}`.trim(), removed: !!s._deleted }),
+  assignments: (a) => ({ id: a.id, class_id: a.classId, title: a.title, instructions: a.instructions || "", due_at: a.due ? new Date(a.due).toISOString() : null, max_score: +a.max || 100, deleted: !!a._deleted }),
+};
+
+async function push() {
+  const dirty = await call("dirty");
+  SYNC.pending = dirty.length;
+  const by = {};
+  for (const d of dirty) (by[d.coll] = by[d.coll] || []).push(d.doc);
+  const cleaned = [];
+  const done = (coll, docs) => docs.forEach((d) => cleaned.push({ coll, id: d.id, updated: d._updated }));
+  for (const coll of ORDER) {
+    const docs = by[coll];
+    if (!docs?.length) continue;
+    if (coll === "classes" || coll === "students" || coll === "assignments") {
+      const { error } = await sb.from(coll === "students" ? "roster" : coll).upsert(docs.map(row[coll]));
+      if (error) throw error;
+    } else if (coll === "posts") {
+      for (const p of docs) {
+        const files = p._deleted ? p.files || [] : await pushPostFiles(p);
+        const { error } = await sb.from("posts").upsert({ id: p.id, class_id: p.classId, title: p.title || "", body: p.body || "", files: files.map((f) => ({ name: f.name, size: f.size, path: f.remote })), created_at: p.created, deleted: !!p._deleted });
+        if (error) throw error;
+      }
+    } else if (coll === "submissions") {
+      for (const s of docs) {
+        const { error } = await sb.from("submissions").update({ score: s.score === "" ? null : s.score, feedback: s.feedback || "" }).eq("id", s.id);
+        if (error) throw error;
+      }
+    } else if (coll === "messages") {
+      const mine = docs.filter((m) => m.fromTeacher && !m._deleted);
+      if (mine.length) {
+        const { error } = await sb.from("messages").upsert(mine.map((m) => ({ id: m.id, class_id: m.classId, roster_id: m.studentId || null, sender_name: m.senderName || "", body: m.body })), { ignoreDuplicates: true });
+        if (error) throw error;
+      }
+      for (const m of docs.filter((m) => m._deleted)) await sb.from("messages").delete().eq("id", m.id);
+    }
+    done(coll, docs);
+  }
+  if (cleaned.length) await call("clean", { items: cleaned });
+  for (const c of cleaned) { const d = byId(c.coll, c.id); if (d) d._dirty = false; }
+}
+
+/** Grades the teacher asked to publish (or hide) are sent after everything else is in the cloud. */
+async function publishPending() {
+  for (const cls of all("classes")) {
+    const pend = cls.pending || {};
+    if (!Object.keys(pend).length) continue;
+    const published = { ...(cls.published || {}) };
+    for (const [term, what] of Object.entries(pend)) {
+      if (what === "hide") {
+        const { error } = await sb.from("grades").delete().eq("class_id", cls.id).eq("term", term);
+        if (error) throw error;
+        delete published[term];
+      } else {
+        const sc = byId("scores", cls.id)?.s || {};
+        const att = byId("attendance", cls.id);
+        const rows = all("students").filter((s) => s.classId === cls.id).map((s) => ({ roster_id: s.id, class_id: cls.id, term, data: snapshot(cls, term, sc[s.id] || {}, attendanceOf(att, s.id)), published_at: new Date().toISOString() }));
+        if (rows.length) { const { error } = await sb.from("grades").upsert(rows); if (error) throw error; }
+        published[term] = new Date().toISOString();
+      }
+    }
+    await save("classes", { ...cls, pending: {}, published }, { sync: false });
+  }
+}
+
+async function pull() {
+  const ids = all("classes").filter((c) => !c.archived).map((c) => c.id);
+  if (!ids.length) return { messages: 0, submissions: 0 };
+  const cur = kv("cursor", {}) || {};
+  // Who has joined on the student app.
+  const { data: roster, error: e1 } = await sb.from("roster").select("id, student_user, joined_at").in("class_id", ids);
+  if (e1) throw e1;
+  const joinedNow = [];
+  for (const r of roster || []) {
+    const s = byId("students", r.id);
+    if (s && !!s.joined !== !!r.student_user) joinedNow.push({ ...s, joined: !!r.student_user, joinedAt: r.joined_at });
+  }
+  if (joinedNow.length) await saveMany("students", joinedNow, { sync: false });
+  // New messages.
+  const { data: msgs, error: e2 } = await sb.from("messages").select("*").in("class_id", ids).gt("created_at", cur.messages || "1970-01-01").order("created_at").limit(1000);
+  if (e2) throw e2;
+  const fresh = (msgs || []).filter((m) => !byId("messages", m.id)).map((m) => ({ id: m.id, classId: m.class_id, studentId: m.roster_id, body: m.body, fromTeacher: m.from_teacher, senderName: m.sender_name, createdAt: m.created_at, read: m.from_teacher }));
+  if (fresh.length) await saveMany("messages", fresh, { sync: false });
+  if (msgs?.length) cur.messages = msgs[msgs.length - 1].created_at;
+  // Work handed in.
+  const { data: subs, error: e3 } = await sb.from("submissions").select("*").in("class_id", ids).gt("updated_at", cur.submissions || "1970-01-01").order("updated_at").limit(1000);
+  if (e3) throw e3;
+  const incoming = (subs || []).filter((s) => !byId("submissions", s.id)?._dirty).map((s) => ({ id: s.id, classId: s.class_id, assignmentId: s.assignment_id, studentId: s.roster_id, files: s.files || [], note: s.note, submittedAt: s.submitted_at, score: s.score, feedback: s.feedback, seen: byId("submissions", s.id)?.seen && byId("submissions", s.id)?.submittedAt === s.submitted_at }));
+  if (incoming.length) await saveMany("submissions", incoming, { sync: false });
+  if (subs?.length) cur.submissions = subs[subs.length - 1].updated_at;
+  await kvSet("cursor", cur);
+  return { messages: fresh.filter((m) => !m.fromTeacher).length, submissions: incoming.filter((s) => !s.seen).length };
+}
+
+let running = null;
+export function syncNow() {
+  if (running) return running;
+  running = (async () => {
+    SYNC.state = "syncing"; SYNC.error = ""; emit();
+    try {
+      const { data: s } = await sb.auth.getSession();
+      if (!s.session) { SYNC.state = "signedout"; return null; }
+      await refreshAccount();
+      await push();
+      await publishPending();
+      const got = await pull();
+      SYNC.state = "ok"; SYNC.last = new Date().toISOString(); SYNC.pending = 0;
+      await kvSet("lastSync", SYNC.last);
+      return got;
+    } catch (e) {
+      const k = friendly(e);
+      SYNC.state = k || "error";
+      SYNC.error = k === "offline" ? "" : k === "expired" ? "Your subscription has ended, so changes can't be sent to students." : e?.message || String(e);
+      SYNC.pending = (await call("dirty").catch(() => [])).length;
+      return null;
+    } finally {
+      running = null;
+      emit();
+    }
+  })();
+  return running;
+}
+
+export async function fileUrl(bucket, path) {
+  const { data, error } = await sb.storage.from(bucket).createSignedUrl(path, 600);
+  if (error) throw error;
+  return data.signedUrl;
+}
+
+export async function downloadTo(bucket, path, folder, name) {
+  const { data, error } = await sb.storage.from(bucket).download(path);
+  if (error) throw error;
+  const buf = new Uint8Array(await data.arrayBuffer());
+  let bin = "";
+  for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+  return call("save_bytes", { folder, name, b64: btoa(bin) });
+}
+
+export async function deleteRemoteFiles(bucket, paths) {
+  if (!paths.length) return;
+  const { error } = await sb.storage.from(bucket).remove(paths);
+  if (error) throw error;
+}

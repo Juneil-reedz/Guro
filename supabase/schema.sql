@@ -1,0 +1,394 @@
+-- Guro cloud database.
+-- Paste this whole file into Supabase → SQL Editor → New query → Run. Running it again is safe.
+--
+-- What lives here: only what students need to see and what they send back.
+-- Each teacher's full class records stay on the teacher's own computer.
+--   teachers      accounts and subscriptions (30-day trial, then paid; or free)
+--   classes       a teacher's classes, each with a join code
+--   roster        students of a class; a student account links to its row by joining with the code + student number
+--   grades        grade snapshots the teacher chose to publish (one per student per term)
+--   posts         announcements, with attached materials
+--   assignments   work to submit
+--   submissions   files students hand in, and the score the teacher gives
+--   messages      private chat (teacher ↔ one student) and the class group chat
+-- Privacy is enforced here (row level security), not only in the apps.
+
+create extension if not exists pgcrypto;
+
+-- ---------- administrators (the app owner) ----------
+create table if not exists public.admins (email text primary key);
+insert into public.admins (email) values ('areedzgonzales@gmail.com') on conflict do nothing;
+
+create or replace function public.is_admin() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.admins a where lower(a.email) = lower(coalesce(auth.jwt() ->> 'email', '')));
+$$;
+
+-- ---------- teachers and subscriptions ----------
+create table if not exists public.teachers (
+  id uuid primary key references auth.users (id) on delete cascade,
+  email text not null default '',
+  name text not null default '',
+  school text not null default '',
+  plan text not null default 'trial' check (plan in ('trial', 'paid', 'free')),
+  trial_ends timestamptz not null default (now() + interval '30 days'),
+  paid_until timestamptz,
+  note text not null default '',
+  created_at timestamptz not null default now(),
+  last_seen timestamptz
+);
+
+create or replace function public.teacher_active(t uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from public.teachers x where x.id = t
+      and (x.plan = 'free' or x.trial_ends > now() or coalesce(x.paid_until, '-infinity') > now())
+  );
+$$;
+
+-- Called by the teacher app after signing in: creates the account (with the trial) or updates the name and school.
+create or replace function public.ensure_teacher(p_name text, p_school text) returns public.teachers
+language plpgsql security definer set search_path = public as $$
+declare r public.teachers;
+begin
+  if auth.uid() is null then raise exception 'Please sign in first.'; end if;
+  insert into public.teachers (id, email, name, school)
+  values (auth.uid(), coalesce(auth.jwt() ->> 'email', ''), coalesce(p_name, ''), coalesce(p_school, ''))
+  on conflict (id) do update
+    set name = case when coalesce(excluded.name, '') <> '' then excluded.name else teachers.name end,
+        school = case when coalesce(excluded.school, '') <> '' then excluded.school else teachers.school end,
+        last_seen = now()
+  returning * into r;
+  return r;
+end $$;
+
+-- ---------- classes and rosters ----------
+create table if not exists public.classes (
+  id uuid primary key,
+  teacher_id uuid not null default auth.uid() references public.teachers (id) on delete cascade,
+  code text not null default '',
+  title text not null default '',
+  section text not null default '',
+  schedule text not null default '',
+  room text not null default '',
+  color text not null default '#24574b',
+  term_label text not null default '',
+  teacher_name text not null default '',
+  join_code text not null unique,
+  chat_locked boolean not null default false,
+  archived boolean not null default false,
+  updated_at timestamptz not null default now()
+);
+
+-- Older copies of this table get the newer columns.
+alter table public.classes add column if not exists teacher_name text not null default '';
+
+create table if not exists public.roster (
+  id uuid primary key,
+  class_id uuid not null references public.classes (id) on delete cascade,
+  student_no text not null,
+  name text not null default '',
+  student_user uuid references auth.users (id) on delete set null,
+  joined_at timestamptz,
+  removed boolean not null default false,
+  updated_at timestamptz not null default now(),
+  unique (class_id, student_no)
+);
+create index if not exists roster_user_idx on public.roster (student_user);
+
+create or replace function public.owns_class(c uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.classes x where x.id = c and x.teacher_id = auth.uid());
+$$;
+
+create or replace function public.in_class(c uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.roster r where r.class_id = c and r.student_user = auth.uid() and not r.removed);
+$$;
+
+create or replace function public.my_roster(r uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.roster x where x.id = r and x.student_user = auth.uid() and not x.removed);
+$$;
+
+create or replace function public.roster_class(r uuid) returns uuid
+language sql stable security definer set search_path = public as $$
+  select class_id from public.roster where id = r;
+$$;
+
+-- A student joins with the class code and their student number. The teacher's roster must have that number.
+create or replace function public.join_class(p_code text, p_student_no text) returns json
+language plpgsql security definer set search_path = public as $$
+declare c public.classes; r public.roster;
+begin
+  if auth.uid() is null then raise exception 'Please sign in first.'; end if;
+  select * into c from public.classes where upper(replace(join_code, '-', '')) = upper(replace(trim(p_code), '-', '')) and not archived;
+  if not found then raise exception 'That class code was not found. Check it with your teacher.'; end if;
+  select * into r from public.roster where class_id = c.id and upper(trim(student_no)) = upper(trim(p_student_no)) and not removed;
+  if not found then raise exception 'Your student number is not on this class list yet. Ask your teacher to add you.'; end if;
+  if r.student_user is not null and r.student_user <> auth.uid() then
+    raise exception 'Another account already joined with this student number. Ask your teacher to reset it.';
+  end if;
+  update public.roster set student_user = auth.uid(), joined_at = coalesce(joined_at, now()), updated_at = now() where id = r.id;
+  return json_build_object('class_id', c.id, 'code', c.code, 'title', c.title, 'section', c.section, 'name', r.name);
+end $$;
+
+-- ---------- published grades ----------
+create table if not exists public.grades (
+  roster_id uuid not null references public.roster (id) on delete cascade,
+  class_id uuid not null references public.classes (id) on delete cascade,
+  term text not null,
+  data jsonb not null default '{}'::jsonb,
+  published_at timestamptz not null default now(),
+  primary key (roster_id, term)
+);
+
+-- ---------- announcements and materials ----------
+create table if not exists public.posts (
+  id uuid primary key,
+  class_id uuid not null references public.classes (id) on delete cascade,
+  title text not null default '',
+  body text not null default '',
+  files jsonb not null default '[]'::jsonb,
+  created_at timestamptz not null default now(),
+  deleted boolean not null default false
+);
+
+-- ---------- assignments and submissions ----------
+create table if not exists public.assignments (
+  id uuid primary key,
+  class_id uuid not null references public.classes (id) on delete cascade,
+  title text not null default '',
+  instructions text not null default '',
+  due_at timestamptz,
+  max_score numeric not null default 100,
+  created_at timestamptz not null default now(),
+  deleted boolean not null default false
+);
+
+create table if not exists public.submissions (
+  id uuid primary key default gen_random_uuid(),
+  assignment_id uuid not null references public.assignments (id) on delete cascade,
+  roster_id uuid not null references public.roster (id) on delete cascade,
+  class_id uuid not null references public.classes (id) on delete cascade,
+  files jsonb not null default '[]'::jsonb,
+  note text not null default '',
+  submitted_at timestamptz not null default now(),
+  score numeric,
+  feedback text not null default '',
+  scored_at timestamptz,
+  updated_at timestamptz not null default now(),
+  unique (assignment_id, roster_id)
+);
+
+-- Students can't give themselves a score; teachers can't change what a student handed in.
+create or replace function public.guard_submission() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if public.owns_class(new.class_id) then
+    if tg_op = 'UPDATE' then
+      new.files := old.files; new.note := old.note; new.submitted_at := old.submitted_at;
+    end if;
+    new.scored_at := case when new.score is distinct from (case when tg_op = 'UPDATE' then old.score end) then now() else new.scored_at end;
+  else
+    new.class_id := public.roster_class(new.roster_id);
+    if tg_op = 'UPDATE' then
+      new.score := old.score; new.feedback := old.feedback; new.scored_at := old.scored_at;
+      new.submitted_at := now();
+    else
+      new.score := null; new.feedback := ''; new.scored_at := null;
+    end if;
+  end if;
+  new.updated_at := now();
+  return new;
+end $$;
+drop trigger if exists guard_submission on public.submissions;
+create trigger guard_submission before insert or update on public.submissions for each row execute function public.guard_submission();
+
+-- ---------- messages ----------
+create table if not exists public.messages (
+  id uuid primary key default gen_random_uuid(),
+  class_id uuid not null references public.classes (id) on delete cascade,
+  roster_id uuid references public.roster (id) on delete cascade, -- null = the class group chat
+  sender uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  sender_name text not null default '',
+  from_teacher boolean not null default false,
+  body text not null check (length(body) between 1 and 4000),
+  created_at timestamptz not null default now()
+);
+create index if not exists messages_class_idx on public.messages (class_id, created_at);
+
+create or replace function public.guard_message() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare locked boolean;
+begin
+  new.sender := auth.uid();
+  new.from_teacher := public.owns_class(new.class_id);
+  if not new.from_teacher then
+    select chat_locked into locked from public.classes where id = new.class_id;
+    if new.roster_id is null and locked then raise exception 'Only the teacher can post in this class chat.'; end if;
+    select name into new.sender_name from public.roster where class_id = new.class_id and student_user = auth.uid() and not removed limit 1;
+  end if;
+  new.created_at := now();
+  return new;
+end $$;
+drop trigger if exists guard_message on public.messages;
+create trigger guard_message before insert on public.messages for each row execute function public.guard_message();
+
+-- ---------- row level security ----------
+alter table public.admins enable row level security;
+alter table public.teachers enable row level security;
+alter table public.classes enable row level security;
+alter table public.roster enable row level security;
+alter table public.grades enable row level security;
+alter table public.posts enable row level security;
+alter table public.assignments enable row level security;
+alter table public.submissions enable row level security;
+alter table public.messages enable row level security;
+
+drop policy if exists "teacher reads self" on public.teachers;
+create policy "teacher reads self" on public.teachers for select using (id = auth.uid() or public.is_admin());
+
+drop policy if exists "teacher manages classes" on public.classes;
+create policy "teacher manages classes" on public.classes for all
+  using (teacher_id = auth.uid()) with check (teacher_id = auth.uid() and public.teacher_active(auth.uid()));
+drop policy if exists "students see their classes" on public.classes;
+create policy "students see their classes" on public.classes for select using (public.in_class(id));
+
+drop policy if exists "teacher manages roster" on public.roster;
+create policy "teacher manages roster" on public.roster for all
+  using (public.owns_class(class_id)) with check (public.owns_class(class_id) and public.teacher_active(auth.uid()));
+drop policy if exists "student sees own roster row" on public.roster;
+create policy "student sees own roster row" on public.roster for select using (student_user = auth.uid());
+
+drop policy if exists "teacher manages grades" on public.grades;
+create policy "teacher manages grades" on public.grades for all
+  using (public.owns_class(class_id)) with check (public.owns_class(class_id) and public.teacher_active(auth.uid()));
+drop policy if exists "student sees own grades" on public.grades;
+create policy "student sees own grades" on public.grades for select using (public.my_roster(roster_id));
+
+drop policy if exists "teacher manages posts" on public.posts;
+create policy "teacher manages posts" on public.posts for all
+  using (public.owns_class(class_id)) with check (public.owns_class(class_id) and public.teacher_active(auth.uid()));
+drop policy if exists "students read posts" on public.posts;
+create policy "students read posts" on public.posts for select using (public.in_class(class_id) and not deleted);
+
+drop policy if exists "teacher manages assignments" on public.assignments;
+create policy "teacher manages assignments" on public.assignments for all
+  using (public.owns_class(class_id)) with check (public.owns_class(class_id) and public.teacher_active(auth.uid()));
+drop policy if exists "students read assignments" on public.assignments;
+create policy "students read assignments" on public.assignments for select using (public.in_class(class_id) and not deleted);
+
+drop policy if exists "teacher reads and scores submissions" on public.submissions;
+create policy "teacher reads and scores submissions" on public.submissions for select using (public.owns_class(class_id));
+drop policy if exists "teacher scores submissions" on public.submissions;
+create policy "teacher scores submissions" on public.submissions for update
+  using (public.owns_class(class_id)) with check (public.owns_class(class_id) and public.teacher_active(auth.uid()));
+drop policy if exists "student reads own submissions" on public.submissions;
+create policy "student reads own submissions" on public.submissions for select using (public.my_roster(roster_id));
+drop policy if exists "student hands in" on public.submissions;
+create policy "student hands in" on public.submissions for insert with check (public.my_roster(roster_id));
+drop policy if exists "student replaces own work" on public.submissions;
+create policy "student replaces own work" on public.submissions for update using (public.my_roster(roster_id)) with check (public.my_roster(roster_id));
+
+drop policy if exists "read messages" on public.messages;
+create policy "read messages" on public.messages for select using (
+  public.owns_class(class_id)
+  or (roster_id is null and public.in_class(class_id))
+  or (roster_id is not null and public.my_roster(roster_id))
+);
+drop policy if exists "send messages" on public.messages;
+create policy "send messages" on public.messages for insert with check (
+  (public.owns_class(class_id) and public.teacher_active(auth.uid()))
+  or (roster_id is null and public.in_class(class_id))
+  or (roster_id is not null and public.my_roster(roster_id) and public.roster_class(roster_id) = class_id)
+);
+drop policy if exists "delete own messages" on public.messages;
+create policy "delete own messages" on public.messages for delete using (sender = auth.uid() or public.owns_class(class_id));
+
+-- ---------- feedback and payment references (read by the administrator) ----------
+create table if not exists public.feedback (
+  id uuid primary key default gen_random_uuid(),
+  sender uuid default auth.uid() references auth.users (id) on delete set null,
+  email text not null default '',
+  kind text not null default 'Idea',
+  body text not null check (length(body) between 1 and 5000),
+  app text not null default '',
+  done boolean not null default false,
+  created_at timestamptz not null default now()
+);
+alter table public.feedback enable row level security;
+drop policy if exists "anyone signed in sends feedback" on public.feedback;
+create policy "anyone signed in sends feedback" on public.feedback for insert with check (auth.uid() is not null and sender = auth.uid());
+drop policy if exists "admin reads feedback" on public.feedback;
+create policy "admin reads feedback" on public.feedback for select using (public.is_admin() or sender = auth.uid());
+drop policy if exists "admin marks feedback" on public.feedback;
+create policy "admin marks feedback" on public.feedback for update using (public.is_admin());
+
+-- ---------- administrator tools ----------
+create or replace function public.admin_teachers() returns table (
+  id uuid, email text, name text, school text, plan text, trial_ends timestamptz, paid_until timestamptz,
+  active boolean, classes bigint, students bigint, created_at timestamptz, last_seen timestamptz, note text)
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if not public.is_admin() then raise exception 'Only the administrator can see this.'; end if;
+  return query
+    select t.id, t.email, t.name, t.school, t.plan, t.trial_ends, t.paid_until, public.teacher_active(t.id),
+      (select count(*) from public.classes c where c.teacher_id = t.id and not c.archived),
+      (select count(*) from public.roster r join public.classes c on c.id = r.class_id where c.teacher_id = t.id and r.student_user is not null),
+      t.created_at, t.last_seen, t.note
+    from public.teachers t order by t.created_at desc;
+end $$;
+
+-- Adds paid months (from today, or from the current end if still paid), or sets the plan.
+create or replace function public.admin_set_plan(p_teacher uuid, p_plan text, p_months int default 0, p_note text default null) returns public.teachers
+language plpgsql security definer set search_path = public as $$
+declare r public.teachers;
+begin
+  if not public.is_admin() then raise exception 'Only the administrator can change plans.'; end if;
+  if p_plan not in ('trial', 'paid', 'free') then raise exception 'Unknown plan.'; end if;
+  update public.teachers set
+    plan = p_plan,
+    paid_until = case when p_plan = 'paid' and p_months > 0
+      then greatest(now(), coalesce(paid_until, now())) + make_interval(months => p_months) else paid_until end,
+    note = coalesce(p_note, note)
+  where id = p_teacher returning * into r;
+  if not found then raise exception 'Teacher not found.'; end if;
+  return r;
+end $$;
+
+-- ---------- files (materials and submitted work), 10 MB each ----------
+insert into storage.buckets (id, name, public, file_size_limit)
+values ('materials', 'materials', false, 10485760), ('work', 'work', false, 10485760)
+on conflict (id) do update set file_size_limit = excluded.file_size_limit;
+
+-- materials/<class_id>/<file>  ·  work/<class_id>/<assignment_id>/<roster_id>/<file>
+drop policy if exists "guro materials read" on storage.objects;
+create policy "guro materials read" on storage.objects for select using (
+  bucket_id = 'materials' and (public.owns_class(((storage.foldername(name))[1])::uuid) or public.in_class(((storage.foldername(name))[1])::uuid)));
+drop policy if exists "guro materials write" on storage.objects;
+create policy "guro materials write" on storage.objects for insert with check (
+  bucket_id = 'materials' and public.owns_class(((storage.foldername(name))[1])::uuid) and public.teacher_active(auth.uid()));
+drop policy if exists "guro materials delete" on storage.objects;
+create policy "guro materials delete" on storage.objects for delete using (
+  bucket_id = 'materials' and public.owns_class(((storage.foldername(name))[1])::uuid));
+drop policy if exists "guro work read" on storage.objects;
+create policy "guro work read" on storage.objects for select using (
+  bucket_id = 'work' and (public.owns_class(((storage.foldername(name))[1])::uuid) or public.my_roster(((storage.foldername(name))[3])::uuid)));
+drop policy if exists "guro work write" on storage.objects;
+create policy "guro work write" on storage.objects for insert with check (
+  bucket_id = 'work' and public.my_roster(((storage.foldername(name))[3])::uuid));
+drop policy if exists "guro work delete" on storage.objects;
+create policy "guro work delete" on storage.objects for delete using (
+  bucket_id = 'work' and (public.owns_class(((storage.foldername(name))[1])::uuid) or public.my_roster(((storage.foldername(name))[3])::uuid)));
+
+-- ---------- live chat ----------
+do $$ begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime')
+     and not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and tablename = 'messages') then
+    alter publication supabase_realtime add table public.messages;
+  end if;
+end $$;
+
+grant execute on function public.ensure_teacher(text, text), public.join_class(text, text), public.admin_teachers(),
+  public.admin_set_plan(uuid, text, int, text), public.teacher_active(uuid), public.is_admin() to authenticated;

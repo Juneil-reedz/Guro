@@ -1,0 +1,54 @@
+# Guro
+
+**A teacher's class records, attendance, schedule, lessons and student app in one place.**
+
+Guro has two parts:
+
+- **The teacher app** (Windows desktop): class records that compute grades the school's way, attendance, schedule and tasks, syllabus, materials and a question bank, reports, announcements, assignments and messages. It works offline; everything is stored on the teacher's computer and synced when online.
+- **The student website** (phone-friendly, on Vercel): students join each class with its code and their student number, read announcements, download materials, see **only their own** published grades and attendance, hand in work and chat with the teacher.
+
+Teachers get a 30-day free trial, then ₱499 a month. The administrator manages subscriptions on `/admin`.
+
+## Download
+
+Get the newest installer from [Releases](../../releases/latest): `Guro_x.y.z_x64-setup.exe` (recommended) or the `.msi`.
+
+## How the parts connect
+
+```
+Teacher app (Tauri + Rust + SQLite, offline)  ──sync──►  Supabase (Postgres + Auth + Storage)  ◄──  Student website (Vercel)
+```
+
+- The teacher's full records stay on their computer. Only what students need goes to the cloud: classes, class lists, announcements and files, assignments, **published** grade snapshots, and messages.
+- Privacy is enforced in the database with row level security (`supabase/schema.sql`): teachers see only their classes; students see only classes they joined and only their own grades, work and private messages. An ended trial or subscription blocks changes from that teacher.
+
+## Setting up the cloud (once)
+
+1. Supabase → SQL Editor → paste `supabase/schema.sql` → Run. (Running it again is safe.)
+2. Supabase → Authentication → Sign In / Providers → Email: turn off **Confirm email** (optional, makes sign-up instant).
+3. Vercel → import this repository. `vercel.json` builds the student website; the admin page is at `/admin`.
+4. GitHub → Settings → Secrets and variables → Actions → add `TAURI_SIGNING_PRIVATE_KEY` so installed copies update themselves.
+
+The Supabase address and publishable key are in `src/shared/config.js` (the publishable key is meant to be public).
+
+## Development
+
+```bash
+npm install
+npm run tauri dev                 # teacher desktop app
+npm run bridge & npm run dev      # teacher app in a browser at http://localhost:5174/?devaccount
+npm run web:dev                   # student website at http://localhost:5175
+npm run test:rust                 # local store tests
+node tests/e2e.mjs                # teacher app end to end (bridge + dev running)
+node tests/web-e2e.mjs            # student website with a pretend cloud
+# database rules, on a local PostgreSQL:
+cat supabase/test/stubs.sql supabase/schema.sql supabase/test/policies.sql | psql -v ON_ERROR_STOP=1 -d test
+```
+
+Layout: `src/` teacher app (plain JavaScript: `views.js` screens, `main.js` actions, `cloud.js` account and sync, `grades.js` computation), `src-tauri/` local store and desktop shell, `web/` student website and admin page, `supabase/` database schema and its tests.
+
+## Releasing
+
+Pushing to `main` builds the Windows installers and attaches them to the release for the version in `src-tauri/tauri.conf.json`. Raise the version (also in `Cargo.toml` and `package.json`), edit `RELEASE_NOTES.md` and `UPDATE_NOTES.md`, and installed copies offer the update. Vercel redeploys the student website on every push.
+
+Developed by Fatima Reedzqha Asaad.

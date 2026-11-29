@@ -1,0 +1,54 @@
+[package]
+name = "guro"
+version = "1.0.0"
+description = "Guro: a teacher's class records, attendance, lessons and student app"
+authors = ["Fatima Reedzqha Asaad"]
+edition = "2021"
+rust-version = "1.77"
+default-run = "guro"
+
+[lib]
+name = "guro_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "guro"
+path = "src/main.rs"
+required-features = ["desktop"]
+
+[[bin]]
+name = "devbridge"
+path = "src/bin/devbridge.rs"
+required-features = ["devbridge"]
+
+[features]
+default = ["desktop"]
+desktop = ["dep:tauri", "dep:tauri-plugin-dialog", "dep:tauri-plugin-opener", "dep:tauri-plugin-single-instance", "dep:tauri-plugin-updater", "dep:tauri-plugin-process"]
+devbridge = ["dep:tiny_http"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "~2.12", features = [], optional = true }
+tauri-plugin-dialog = { version = "2", optional = true }
+tauri-plugin-opener = { version = "2", optional = true }
+tauri-plugin-single-instance = { version = "2", optional = true }
+tauri-plugin-updater = { version = "2", optional = true }
+tauri-plugin-process = { version = "2", optional = true }
+tiny_http = { version = "0.12", optional = true }
+rusqlite = { version = "0.37", features = ["bundled", "backup"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = "0.4"
+base64 = "0.22"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

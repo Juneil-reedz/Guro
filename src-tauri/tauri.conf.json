@@ -1,0 +1,53 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Guro",
+  "version": "1.0.0",
+  "identifier": "app.guro.teacher",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://localhost:5174",
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Guro",
+        "width": 1400,
+        "height": 900,
+        "minWidth": 900,
+        "minHeight": 620,
+        "center": true,
+        "maximized": true,
+        "backgroundColor": "#1e3d36"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost https://nnncvycvyrjpxeszspvg.supabase.co wss://nnncvycvyrjpxeszspvg.supabase.co"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis", "msi"],
+    "publisher": "Fatima Reedzqha Asaad",
+    "copyright": "© Fatima Reedzqha Asaad",
+    "category": "Education",
+    "shortDescription": "A teacher's class records, attendance, lessons and student app",
+    "longDescription": "Guro keeps a teacher's class records, attendance, schedule, lessons and materials on their computer, works offline, and shares announcements, grades and assignments with students through the Guro student app.",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "windows": {
+      "nsis": { "installMode": "currentUser", "displayLanguageSelector": false },
+      "webviewInstallMode": { "type": "downloadBootstrapper" }
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEU5Qzg5MTNEMjQwQzVGRDMKUldUVFh3d2tQWkhJNlFsejVqemg3M1dEWjZMNjkwOXJKN0QyMUkyY0ZHNlFjR0FIb3JRK2pxS2wK",
+      "endpoints": ["https://github.com/Juneil-reedz/Guro/releases/latest/download/latest.json"],
+      "windows": { "installMode": "passive" }
+    }
+  }
+}

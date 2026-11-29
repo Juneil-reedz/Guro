@@ -1,0 +1,9 @@
+{
+  "name": "Guro for students",
+  "short_name": "Guro",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f5f4ef",
+  "theme_color": "#1e3d36",
+  "icons": [{ "src": "/icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }]
+}

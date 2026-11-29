@@ -1,0 +1,112 @@
+-- Run after stubs.sql and schema.sql. Every check raises an error if privacy fails.
+grant select, insert, update, delete on all tables in schema public to authenticated;
+grant select, insert, delete on storage.objects to authenticated;
+insert into auth.users values
+ ('00000000-0000-0000-0000-00000000000a', 'teacher@a.com'),
+ ('00000000-0000-0000-0000-00000000000b', 'teacher@b.com'),
+ ('00000000-0000-0000-0000-000000000001', 'stu1@x.com'),
+ ('00000000-0000-0000-0000-000000000002', 'stu2@x.com'),
+ ('00000000-0000-0000-0000-0000000000ad', 'areedzgonzales@gmail.com');
+create or replace function pg_temp.as_user(u text, email text) returns void language plpgsql as $$
+begin perform set_config('request.jwt.claims', json_build_object('sub', u, 'email', email)::text, false); end $$;
+set role authenticated;
+
+-- Teacher A signs up and creates a class with two students.
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a', 'teacher@a.com');
+select plan, trial_ends > now() + interval '29 days' as trial_ok from public.ensure_teacher('Teacher A', 'School A');
+insert into public.classes (id, code, title, join_code) values ('10000000-0000-0000-0000-000000000001', 'IT 213', 'DSA', '7KQ-24M');
+insert into public.roster (id, class_id, student_no, name) values
+ ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001', '2026-001', 'Bea Bautista'),
+ ('20000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000001', '2026-002', 'Mark Cruz');
+insert into public.grades (roster_id, class_id, term, data) values
+ ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001', 'Midterm', '{"grade":"1.50"}'),
+ ('20000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000001', 'Midterm', '{"grade":"2.75"}');
+insert into public.posts (id, class_id, title) values ('30000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001', 'Quiz Thursday');
+insert into public.assignments (id, class_id, title, max_score) values ('40000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001', 'Lab 3', 50);
+insert into public.messages (class_id, roster_id, sender_name, body) values ('10000000-0000-0000-0000-000000000001', null, 'Ma''am A', 'Welcome!');
+
+-- Teacher B can't see Teacher A's class.
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000b', 'teacher@b.com');
+select public.ensure_teacher('Teacher B', 'School B') is not null;
+do $$ begin if (select count(*) from public.classes) <> 0 then raise exception 'FAIL: teacher B sees A''s classes'; end if;
+  if (select count(*) from public.grades) <> 0 then raise exception 'FAIL: teacher B sees grades'; end if; end $$;
+
+-- Student 1 joins and sees only their own grade.
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001', 'stu1@x.com');
+do $$ begin if (select count(*) from public.classes) <> 0 then raise exception 'FAIL: student sees class before joining'; end if; end $$;
+select public.join_class('7kq24m', '2026-001');
+do $$ begin
+  if (select count(*) from public.classes) <> 1 then raise exception 'FAIL: student can''t see joined class'; end if;
+  if (select count(*) from public.grades) <> 1 then raise exception 'FAIL: student should see exactly 1 grade, sees %', (select count(*) from public.grades); end if;
+  if (select data->>'grade' from public.grades) <> '1.50' then raise exception 'FAIL: wrong grade'; end if;
+  if (select count(*) from public.roster) <> 1 then raise exception 'FAIL: student sees classmates on roster'; end if;
+  if (select count(*) from public.posts) <> 1 then raise exception 'FAIL: student can''t read posts'; end if;
+  if (select count(*) from public.messages) <> 1 then raise exception 'FAIL: student can''t read class chat'; end if;
+end $$;
+-- Student hands in work; tries to give themselves a score.
+insert into public.submissions (assignment_id, roster_id, class_id, files, score) values
+ ('40000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001', '[{"name":"lab3.pdf"}]', 50);
+do $$ begin if (select score from public.submissions) is not null then raise exception 'FAIL: student set own score'; end if; end $$;
+update public.submissions set score = 50;
+do $$ begin if (select score from public.submissions) is not null then raise exception 'FAIL: student updated own score'; end if; end $$;
+-- Private message to the teacher, and the student can't write into another student's thread.
+insert into public.messages (class_id, roster_id, body) values ('10000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', 'Ma''am, can I submit late?');
+do $$ begin
+  begin
+    insert into public.messages (class_id, roster_id, body) values ('10000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000002', 'spoof');
+    raise exception 'FAIL: wrote into another student''s thread';
+  exception when insufficient_privilege then null; end;
+  if (select sender_name from public.messages where body like 'Ma''am, can I%') <> 'Bea Bautista' then raise exception 'FAIL: sender name not taken from roster'; end if;
+end $$;
+-- Files: own work folder only.
+insert into storage.objects (bucket_id, name) values ('work', '10000000-0000-0000-0000-000000000001/40000000-0000-0000-0000-000000000001/20000000-0000-0000-0000-000000000001/lab3.pdf');
+do $$ begin
+  begin
+    insert into storage.objects (bucket_id, name) values ('work', '10000000-0000-0000-0000-000000000001/40000000-0000-0000-0000-000000000001/20000000-0000-0000-0000-000000000002/x.pdf');
+    raise exception 'FAIL: uploaded into another student''s folder';
+  exception when insufficient_privilege then null; end;
+  begin
+    insert into storage.objects (bucket_id, name) values ('materials', '10000000-0000-0000-0000-000000000001/notes.pdf');
+    raise exception 'FAIL: student uploaded class materials';
+  exception when insufficient_privilege then null; end;
+end $$;
+
+-- Student 2 can't claim student 1's number.
+select pg_temp.as_user('00000000-0000-0000-0000-000000000002', 'stu2@x.com');
+do $$ begin
+  begin perform public.join_class('7KQ-24M', '2026-001'); raise exception 'FAIL: second account took the same number';
+  exception when raise_exception then if sqlerrm like 'FAIL%' then raise; end if; end;
+  if (select count(*) from public.messages) <> 0 then raise exception 'FAIL: outsider reads messages'; end if;
+end $$;
+select public.join_class('7KQ-24M', '2026-002');
+do $$ begin if (select count(*) from public.messages where roster_id is not null) <> 0 then raise exception 'FAIL: student 2 reads student 1''s private chat'; end if;
+  if (select count(*) from public.submissions) <> 0 then raise exception 'FAIL: student 2 sees student 1''s work'; end if; end $$;
+
+-- Teacher scores the work and can't alter what was handed in.
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a', 'teacher@a.com');
+update public.submissions set score = 45, files = '[]';
+do $$ begin if (select score from public.submissions) <> 45 then raise exception 'FAIL: teacher could not score'; end if;
+  if (select jsonb_array_length(files) from public.submissions) <> 1 then raise exception 'FAIL: teacher changed handed-in files'; end if;
+  if (select count(*) from public.messages) <> 2 then raise exception 'FAIL: teacher should see 2 messages'; end if; end $$;
+-- Admin tools: teacher can't use them; admin can, and an expired trial blocks the teacher's changes.
+do $$ begin begin perform public.admin_teachers(); raise exception 'FAIL: teacher used admin tools'; exception when raise_exception then if sqlerrm like 'FAIL%' then raise; end if; end; end $$;
+reset role;
+update public.teachers set trial_ends = now() - interval '1 day' where email = 'teacher@a.com';
+set role authenticated;
+do $$ begin
+  begin insert into public.posts (id, class_id, title) values (gen_random_uuid(), '10000000-0000-0000-0000-000000000001', 'x'); raise exception 'FAIL: expired trial still posts';
+  exception when insufficient_privilege then null; end;
+end $$;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000ad', 'areedzgonzales@gmail.com');
+select count(*) as teachers_visible_to_admin from public.admin_teachers();
+select plan, paid_until > now() + interval '27 days' as one_month_added from public.admin_set_plan((select id from public.teachers where email = 'teacher@a.com'), 'paid', 1, 'GCash ref 123');
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a', 'teacher@a.com');
+insert into public.posts (id, class_id, title) values (gen_random_uuid(), '10000000-0000-0000-0000-000000000001', 'paid again');
+select 'ALL PRIVACY CHECKS PASSED' as result;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001', 'stu1@x.com');
+insert into public.feedback (sender, email, kind, body) values ('00000000-0000-0000-0000-000000000001', 'stu1@x.com', 'Idea', 'Dark mode please');
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a', 'teacher@a.com');
+do $$ begin if (select count(*) from public.feedback) <> 0 then raise exception 'FAIL: teacher reads others'' feedback'; end if; end $$;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000ad', 'areedzgonzales@gmail.com');
+do $$ begin if (select count(*) from public.feedback) <> 1 then raise exception 'FAIL: admin can''t read feedback'; end if; end $$;
+select 'FEEDBACK CHECKS PASSED' as result;
