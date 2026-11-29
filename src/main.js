@@ -5,7 +5,7 @@ import "@fontsource/lexend/700.css";
 import "./styles.css";
 import { $, esc, icon, notify, fail, busy, flag, loading, openM, closeM, confirmBox, uid, val, sleep, todayISO, fmtDate, errText, hm } from "./ui.js";
 import { call, load, save, saveMany, remove, all, byId, ofClass, kv, kvSet, isDesktop, openPath, openUrl, D } from "./db.js";
-import { sb, SYNC, syncNow, signIn, signUp, signOut, resetPassword, resendConfirmation, disconnectStudent, approveStudents, accountActive, daysLeft, updateProfile, sendFeedback, fileUrl, downloadTo } from "./cloud.js";
+import { sb, SYNC, syncNow, signIn, signUp, signOut, resetPassword, resendConfirmation, disconnectStudent, approveStudents, changePassword, accountActive, daysLeft, updateProfile, sendFeedback, fileUrl, downloadTo } from "./cloud.js";
 import { defaultComps, DEFAULT_TRANS, TERMS, PERIOD_SETS, termsOf, lastTerm, periodWeights, termPct, transmute, compPct, finalPct, attendanceOf, atRisk, passing, snapshot } from "./grades.js";
 import * as V from "./views.js";
 import { S, MARK, classes, students, scoresOf, attOf } from "./views.js";
@@ -59,7 +59,7 @@ function paintTop() {
   const left = daysLeft(acc);
   t.hidden = !(acc.plan === "trial" && left !== null);
   if (!t.hidden) t.textContent = left > 0 ? `Free trial · ${left} day${left === 1 ? "" : "s"} left` : "Trial ended";
-  $("av").textContent = (acc.name || acc.email || "G").replace(/^(Prof\.|Dr\.|Ma'am|Sir)\s+/i, "").split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase();
+  $("av").innerHTML = V.myFace();
   $("gsearchbox").innerHTML ||= `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="gs" placeholder="Search a student in any class" autocomplete="off"><div class="esres" id="gsres" hidden></div>`;
   themeBtn();
 }
@@ -217,6 +217,9 @@ async function action(act, t, d, e) {
     case "deny": { const s = byId("students", d.id); return confirmBox(`Turn away ${s.joinedEmail || "this account"}?`, `It won't get into the class as ${s.first} ${s.last}. If it was a mistake, the real student can join again with the class code and their student number.`, "Turn away", async () => { await disconnectStudent(s.id); await render(true); notify("ok", "Turned away", `${s.first} ${s.last}'s place is free again.`); }, true); }
     case "unjoin": { const s = byId("students", d.id); return confirmBox(`Disconnect ${s.first} ${s.last} from the student app?`, `The account ${s.joinedEmail || ""} loses access to this class right away: grades, work and messages. The right student can then join again with the class code and student number.`, "Disconnect", async () => { await disconnectStudent(s.id); await render(true); notify("ok", "Disconnected", `${s.first} ${s.last} can join again with the class code.`); }, true); }
     case "tmsgmenu": return openMsgMenu(d.id, t);
+    case "trmphoto": return busy(t, "Removing", async () => { await setMyPhoto(""); notify("ok", "Photo removed"); });
+    case "tpwform": return openM(`<h2>Change your password</h2><p class="mute">Use at least 8 characters. You need internet for this.</p><label>New password<input id="np1" type="password" autocomplete="new-password"></label><label>Type it again<input id="np2" type="password" autocomplete="new-password"></label><div class="row"><button class="btn pri" data-act="tpwsave">Save new password</button><button class="btn" data-act="close">Cancel</button></div>`, true);
+    case "tpwsave": { const a = $("np1").value, b2 = $("np2").value; if (a.length < 8) return flag("np1", "Use at least 8 characters"); if (a !== b2) return flag("np2", "The two passwords don't match"); return busy(t, "Saving", async () => { try { await changePassword(a); closeM(); notify("ok", "Password changed", "Use it the next time you sign in."); } catch (x) { fail(x, "Couldn't change it"); } }); }
     case "treply": closeMenus(); S.msg.reply = byId("messages", d.id); S.msg.edit = null; await render(true); return $("msgin")?.focus();
     case "cancelcompose": S.msg.reply = null; S.msg.edit = null; return render(true);
     case "tcopy": { closeMenus(); try { await navigator.clipboard.writeText(byId("messages", d.id).body); notify("ok", "Copied"); } catch { notify("err", "Couldn't copy"); } return; }
@@ -617,6 +620,29 @@ async function installUpdate(btn) {
     await relaunch();
   } catch (e) { btn.disabled = false; fail(e, "The update didn't finish"); }
 }
+
+/* ================= teacher photo ================= */
+// Square-crop and shrink a photo, keep it with the account, and send it with every class so students see it.
+async function shrinkPhoto(file) {
+  const img = await createImageBitmap(file), side = Math.min(img.width, img.height), cv = document.createElement("canvas");
+  cv.width = cv.height = 320;
+  cv.getContext("2d").drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, 320, 320);
+  return cv.toDataURL("image/jpeg", 0.82);
+}
+async function setMyPhoto(photo) {
+  await kvSet("account", { ...(kv("account") || {}), photo });
+  await saveMany("classes", classes());
+  paintTop(); await render(true);
+  syncNow().then(() => paintTop());
+}
+document.addEventListener("change", async (e) => {
+  if (e.target.id !== "tphoto" && e.target.id !== "tphoto2") return;
+  const f = e.target.files[0]; e.target.value = "";
+  if (!f) return;
+  try { notify("info", "Saving your photo…"); await setMyPhoto(await shrinkPhoto(f)); notify("ok", "Photo saved", "Your students see it on class cards, announcements and chat."); }
+  catch { notify("err", "Couldn't use that photo", "Try a JPG or PNG picture."); }
+});
+document.addEventListener("input", (e) => { if (e.target.id === "thq") { S.msg.q = e.target.value; const pos = e.target.selectionStart; render(true).then(() => { const i = $("thq"); if (i) { i.focus(); i.setSelectionRange(pos, pos); } }); } });
 
 /* ================= message options and swipe to reply ================= */
 function openMsgMenu(id, btn) {

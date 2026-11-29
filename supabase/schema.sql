@@ -82,6 +82,8 @@ create table if not exists public.classes (
 
 -- Older copies of this table get the newer columns.
 alter table public.classes add column if not exists teacher_name text not null default '';
+-- The teacher's photo, shown to students on class cards, announcements and chat (a small JPEG data URL).
+alter table public.classes add column if not exists teacher_avatar text not null default '' check (length(teacher_avatar) <= 300000);
 
 create table if not exists public.roster (
   id uuid primary key,

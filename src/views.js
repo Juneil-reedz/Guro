@@ -12,7 +12,7 @@ export const COLORS = ["#2f6fd6", "#c6402b", "#8a5cd6", "#1f7a4a", "#d9822b", "#
 /* ---------- shared state of the screens ---------- */
 export const S = {
   cls: { tab: "stream", term: "Midterm", filter: "all", att: "grid", taking: {}, takeDate: todayISO(), lesson: "syllabus", asg: null },
-  msg: { reply: null, edit: null, key: null },
+  msg: { reply: null, edit: null, key: null, q: "" },
   rep: { classId: null, term: "Midterm" },
   q: "",
 };
@@ -286,7 +286,8 @@ function tMsg(m, th) {
   const orig = m.replyTo && byId("messages", m.replyTo);
   const quote = !m.deleted && (m.replyTo || m.replyBody) ? `<button class="quote" data-jump="${esc(m.replyTo || "")}"><b>${esc(orig ? tWho(orig, th) : m.replyName || "Message")}</b><span>${esc(orig ? (orig.deleted ? "Message deleted" : orig.body) : m.replyBody)}</span></button>` : "";
   const st = !m.fromTeacher && m.studentId ? byId("students", m.studentId) : null;
-  return `<div class="mrow ${m.fromTeacher ? "me" : ""} ${m.deleted ? "gone" : ""}" data-mid="${m.id}"><span class="swipe-ic">${icon("reply")}</span>
+  const who = m.fromTeacher ? null : st || students(m.classId).find((x) => x.userId && x.userId === m.sender) || { first: (m.senderName || "?").split(" ")[0], last: (m.senderName || "").split(" ").slice(1).join(" ") };
+  return `<div class="mrow ${m.fromTeacher ? "me" : ""} ${m.deleted ? "gone" : ""}" data-mid="${m.id}"><span class="swipe-ic">${icon("reply")}</span><div class="av mav">${m.fromTeacher ? myFace() : face(who)}</div>
     <div class="bub ${m.fromTeacher ? "me" : "them"}">${!m.fromTeacher && !th.s ? `<div class="who">${esc(m.senderName)}</div>` : ""}${m.forwarded && !m.deleted ? `<div class="fwd">${icon("forward")} Forwarded</div>` : ""}${quote}${m.deleted ? `<i class="gonetext">${m.fromTeacher ? "You deleted this message" : "This message was deleted"}</i>` : esc(m.body)}<small>${fmtDate(m.createdAt, { month: "short", day: "numeric" })} ${fmtTime(m.createdAt)}${m.editedAt && !m.deleted ? " · edited" : ""}${m._dirty && !m.remote ? " · sending…" : ""}</small></div>
     ${m.deleted ? "" : `<button class="dots" data-act="tmsgmenu" data-id="${m.id}" title="Message options">${icon("more")}</button>`}</div>`;
   void st;
@@ -296,7 +297,7 @@ export function messages() {
   if (!classes().length) return head("Messages", "") + empty("No classes yet", "Messages from students appear here once they join your classes on the student app.", "");
   if (!ts.find((t) => t.key === S.msg.key)) S.msg.key = ts[0]?.key;
   const th = ts.find((t) => t.key === S.msg.key);
-  return head("Messages", "Private messages from students, and each class group chat.", `<button class="btn sm" data-act="sync">${icon("sync")} Check for new messages</button>`) + `<div class="card chat"><div class="threads">${ts.map((t) => `<div class="thread ${t.key === th?.key ? "on" : ""}" data-th="${t.key}"><div class="stu" style="--c:${t.c.color}"><div class="av">${t.s ? face(t.s) : "👥"}</div></div><div><b>${t.s ? esc(`${t.s.first} ${t.s.last}`) : esc(t.c.code + " · " + t.c.section + " class chat")}</b><small>${t.last ? esc((t.last.fromTeacher ? "You: " : t.s ? "" : (t.last.senderName || "") + ": ") + (t.last.deleted ? "Message deleted" : t.last.body)) : "No messages yet"}</small></div>${t.unread ? `<span class="badge">${t.unread}</span>` : ""}</div>`).join("")}</div>
+  return head("Messages", "Private messages from students, and each class group chat.", `<button class="btn sm" data-act="sync">${icon("sync")} Check for new messages</button>`) + `<div class="card chat"><div class="threads"><div class="tsearch">${icon("search")}<input id="thq" type="search" placeholder="Search chats" autocomplete="off" value="${esc(S.msg.q || "")}"></div>${ts.filter((t) => !S.msg.q || `${t.s ? `${t.s.first} ${t.s.last}` : t.c.code + " class chat"} ${t.c.code} ${t.c.section} ${t.msgs.map((m) => m.body).join(" ")}`.toLowerCase().includes(S.msg.q.toLowerCase())).map((t) => `<div class="thread ${t.key === th?.key ? "on" : ""}" data-th="${t.key}"><div class="stu" style="--c:${t.c.color}"><div class="av">${t.s ? face(t.s) : "👥"}</div></div><div><b>${t.s ? esc(`${t.s.first} ${t.s.last}`) : esc(t.c.code + " · " + t.c.section + " class chat")}</b><small>${t.last ? esc((t.last.fromTeacher ? "You: " : t.s ? "" : (t.last.senderName || "") + ": ") + (t.last.deleted ? "Message deleted" : t.last.body)) : "No messages yet"}</small></div>${t.unread ? `<span class="badge">${t.unread}</span>` : ""}</div>`).join("")}</div>
   <div class="convo">${th ? `<div class="ch"><div><b>${th.s ? esc(`${th.s.first} ${th.s.last}`) : esc(th.c.code + " · " + th.c.section + " class chat")}</b><div class="small mute">${esc(th.c.code)} · ${esc(th.c.section)}${th.s ? "" : " · " + students(th.c.id).filter((s) => s.joined).length + " students on the app"}</div></div><div class="row"><a class="btn sm" href="#class-${th.c.id}">Open class</a><button class="dots big" data-act="tchatmenu" title="Chat options">${icon("more")}</button></div></div>
    <div class="msgs" id="msgs">${th.msgs.map((m) => tMsg(m, th)).join("") || '<p class="mute" style="margin:auto">No messages yet.</p>'}</div>
    <div class="composer tcomp">${S.msg.edit ? `<div class="replybar edit"><div><b>Editing your message</b></div><button class="x" data-act="cancelcompose" title="Cancel">×</button></div>` : S.msg.reply ? `<div class="replybar"><div><b>Replying to ${esc(tWho(S.msg.reply, th))}</b><span>${esc(S.msg.reply.body)}</span></div><button class="x" data-act="cancelcompose" title="Cancel reply">×</button></div>` : ""}<div class="crow"><input id="msgin" placeholder="${S.msg.edit ? "Edit your message" : "Write a message"}" autocomplete="off" value="${S.msg.edit ? esc(byId("messages", S.msg.edit)?.body || "") : ""}"><button class="btn pri" data-act="send">${S.msg.edit ? "Save" : "Send"}</button></div></div>` : ""}</div></div>
@@ -337,11 +338,41 @@ export function reports() {
 }
 
 /* ---------- Account ---------- */
+// The teacher's own photo, or their initials.
+export const myFace = () => { const a = kv("account") || {}; return a.photo ? `<img src="${esc(a.photo)}" alt="">` : esc((a.name || a.email || "G").replace(/^(Prof\.|Dr\.|Ma'am|Sir|Engr\.)\s+/i, "").split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase()); };
+
+// How each class is doing, for the profile page.
+function classProgress() {
+  const rows = classes().map((c) => {
+    const st = students(c.id), sc = scoresOf(c.id), att = attOf(c.id);
+    const term = [...termsOf(c)].reverse().find((t) => st.some((s) => termPct(c, t, sc[s.id]) !== null)) || termsOf(c)[0];
+    const pcts = st.map((s) => termPct(c, term, sc[s.id])).filter((p) => p !== null);
+    const avg = pcts.length ? pcts.reduce((a, b) => a + b, 0) / pcts.length : null;
+    const passN = pcts.filter((p) => passing(c, p)).length;
+    const risk = st.filter((s) => atRisk(c, term, sc[s.id], attendanceOf(att, s.id))).length;
+    const atts = st.map((s) => attendanceOf(att, s.id)).filter((a) => a.total);
+    const attAvg = atts.length ? atts.reduce((n, a) => n + ((a.P + a.L + a.E) / a.total) * 100, 0) / atts.length : null;
+    const asgs = ofClass("assignments", c.id).filter((a) => a.due && new Date(a.due) < new Date());
+    const subs = all("submissions").filter((x) => asgs.some((a) => a.id === x.assignmentId)).length;
+    const work = asgs.length && st.length ? (subs / (asgs.length * st.length)) * 100 : null;
+    return { c, st: st.length, term, avg, passN, graded: pcts.length, risk, attAvg, work, onApp: st.filter((s) => s.joined).length };
+  });
+  const tot = (k) => rows.reduce((n, r) => n + (r[k] || 0), 0);
+  const pct = (v) => (v === null ? "—" : Math.round(v) + "%");
+  return `<div class="card cprog"><h2>${icon("rep")} Your classes at a glance</h2><p>Averages from your class records. The line on each bar is the passing mark.</p>
+    <div class="ptiles"><div class="ptile"><b>${tot("st")}</b><span>Students</span><small>${tot("onApp")} on the student app</small></div><div class="ptile"><b>${tot("graded") ? Math.round((tot("passN") / tot("graded")) * 100) + "%" : "—"}</b><span>Passing</span><small>of students with scores</small></div><div class="ptile ${tot("risk") ? "warn" : ""}"><b>${tot("risk")}</b><span>Need attention</span><small>failing or many absences</small></div></div>
+    <div class="pbars">${rows.map((r) => `<a class="pbar" href="#class-${r.c.id}" title="${esc(r.c.code)}: average ${pct(r.avg)} (${esc(r.term)})"><span class="pl"><b><i class="dot" style="background:${r.c.color}"></i>${esc(r.c.code)} · ${esc(r.c.section)}</b><small>${r.st} students · ${esc(r.term)} · attendance ${pct(r.attAvg)} · work handed in ${pct(r.work)}</small></span><span class="track"><i style="width:${r.avg === null ? 0 : Math.max(2, Math.min(100, r.avg))}%"></i><em style="left:${r.c.pass ?? 75}%"></em></span><span class="pv ${r.avg !== null && !passing(r.c, r.avg) ? "bad" : ""}">${r.avg === null ? "—" : `${transmute(r.c, r.avg)}<small>${Math.round(r.avg)}% avg${r.risk ? ` · ${r.risk} at risk` : ""}</small>`}</span></a>`).join("") || '<p class="mute">Add a class to see its progress here.</p>'}</div></div>`;
+}
+
 export function account(info) {
   const acc = kv("account") || {}, active = accountActive(acc), left = daysLeft(acc);
   const planText = acc.plan === "free" ? "Free account" : acc.paidUntil && new Date(acc.paidUntil) > new Date() ? `Subscribed until ${fmtDate(acc.paidUntil, { month: "long", day: "numeric", year: "numeric" })}` : active ? `Free trial · ${left} day${left === 1 ? "" : "s"} left` : "Subscription ended";
   return head("Account", "Your profile, subscription, backups and the app.") + `<div class="g2"><div style="display:grid;gap:24px">
-   <div class="card"><h2>Your profile</h2><p>Shown to your students on the student app.</p><div class="form" style="margin-top:16px"><label>Name<input id="p_name" value="${esc(acc.name || "")}" placeholder="e.g. Prof. Maria Santos"></label><label>School<input id="p_school" value="${esc(acc.school || "")}"></label></div><div class="row between" style="margin-top:16px"><span class="mute small">Signed in as ${esc(acc.email || "")}</span><div class="row"><button class="btn pri" data-act="saveprofile">Save profile</button><button class="btn" data-act="signout">Sign out</button></div></div></div>
+   <div class="card pcard"><div class="row" style="gap:20px;flex-wrap:nowrap"><div class="pav"><div class="av xl">${myFace()}</div><label class="camera" title="Change photo">${icon("cam")}<input type="file" accept="image/*" id="tphoto"></label></div><div><h2>${esc(acc.name || "Your profile")}</h2><p class="mute">${esc(acc.school || "")}${acc.school ? " · " : ""}${esc(acc.email || "")}</p><div class="row" style="margin-top:10px"><label class="btn sm">${icon("cam")} ${acc.photo ? "Change photo" : "Add a photo"}<input type="file" accept="image/*" id="tphoto2" hidden></label>${acc.photo ? '<button class="btn sm" data-act="trmphoto">Remove</button>' : ""}</div></div></div>
+    <p class="note" style="margin-top:12px">Your name and photo show to your students on class cards, announcements and chat.</p>
+    <div class="form" style="margin-top:16px"><label>Name<input id="p_name" value="${esc(acc.name || "")}" placeholder="e.g. Prof. Maria Santos"></label><label>School<input id="p_school" value="${esc(acc.school || "")}"></label></div><div class="row between" style="margin-top:16px"><span class="mute small">Signed in as ${esc(acc.email || "")}</span><div class="row"><button class="btn pri" data-act="saveprofile">Save profile</button><button class="btn" data-act="signout">Sign out</button></div></div>
+    <div class="setrow"><span>Dark mode</span><button class="switch ${document.documentElement.classList.contains("dark") ? "on" : ""}" data-act="theme" role="switch" title="Dark mode"><i></i></button></div>
+    <div class="setrow"><span>Password</span><button class="btn sm" data-act="tpwform">Change password</button></div></div>
    <div class="card ${active ? "" : "tint"}"><div class="row between"><h2>Subscription</h2><span class="tag ${active ? (acc.plan === "trial" ? "warn" : "ok") : "bad"}">${planText}</span></div>
     ${acc.plan === "free" ? '<p class="mute" style="margin-top:10px">Your account is free. Thank you for using Guro!</p>' : `<p style="margin-top:10px">Guro is <b>₱${PRICE_MONTHLY} a month</b> after the 30-day free trial. ${active ? "Everything keeps working while your trial or subscription is on." : "You can still open, print and export everything, but changes and the student app are paused until you subscribe."}</p>
     <div class="card tint" style="margin-top:14px"><b>How to pay</b><ol style="margin:8px 0 0;padding-left:20px;line-height:1.9"><li>Send ₱${PRICE_MONTHLY} for each month through GCash or bank transfer. Ask the Guro team for the account details using the form below.</li><li>Send the reference number below. Your subscription is turned on within the day.</li></ol></div>
@@ -349,6 +380,7 @@ export function account(info) {
     <div class="row" style="margin-top:12px"><button class="btn chalk" data-act="sendpay">Send payment reference</button><button class="btn" data-act="askpay">Ask for payment details</button></div>`}</div>
    <div class="card"><h2>Student app</h2><p>Students open this on their phones, sign up, and join with each class code.</p><div class="row between" style="margin-top:14px"><b style="overflow-wrap:anywhere">${esc(STUDENT_SITE)}</b><div class="row"><button class="btn sm" data-act="copysite">Copy link</button><button class="btn sm" data-act="opensite">Open</button></div></div></div>
   </div><div style="display:grid;gap:24px">
+   ${classProgress()}
    <div class="card"><h2>Sync</h2><p>${SYNC.state === "ok" ? "Everything is up to date." : SYNC.state === "offline" ? "You're offline. Your work is saved on this computer." : SYNC.state === "expired" ? SYNC.error : SYNC.state === "error" ? "The last sync had a problem: " + esc(SYNC.error) : "Guro syncs every minute while you're online."}</p><div class="row between" style="margin-top:14px"><span class="mute small">Last sync: ${ago(kv("lastSync"))}${SYNC.pending ? ` · ${SYNC.pending} change${SYNC.pending > 1 ? "s" : ""} waiting` : ""}</span><button class="btn sm pri" data-act="sync">${icon("sync")} Sync now</button></div></div>
    <div class="card"><h2>Backups</h2><p>A copy of your records is saved on this computer every day (the newest 30 are kept).</p><div class="list" style="margin-top:12px" id="backuplist">${(info.backups || []).slice(0, 6).map((b) => `<div class="row between" style="padding:10px 0"><span class="small">${esc(b.name)} <span class="mute">${bytes(b.size)}</span></span><button class="btn sm" data-act="restore" data-name="${esc(b.name)}">Restore</button></div>`).join("") || '<p class="mute small">No backups yet.</p>'}</div><div class="row" style="margin-top:12px"><button class="btn sm pri" data-act="backup">Back up now</button><button class="btn sm" data-act="openfolder" data-which="backups">${icon("folder")} Open folder</button></div></div>
    <div class="card"><h2>About Guro</h2><p>Version ${esc(info.version || "")}. Your class records stay on this computer and work without internet. Only what you share reaches the student app.</p>

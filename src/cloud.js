@@ -175,7 +175,7 @@ async function pushPostFiles(post, coll = "posts") {
 }
 
 const row = {
-  classes: (c) => ({ id: c.id, code: c.code || "", title: c.title || "", section: c.section || "", schedule: `${days1(c.days)} ${hm(c.start)}–${hm(c.end)}`.trim(), room: c.room || "", color: c.color || "#24574b", term_label: c.termLabel || "", teacher_name: kv("account")?.name || "", join_code: c.joinCode, chat_locked: !!c.chatLocked, archived: !!(c.archived || c._deleted) }),
+  classes: (c) => ({ id: c.id, code: c.code || "", title: c.title || "", section: c.section || "", schedule: `${days1(c.days)} ${hm(c.start)}–${hm(c.end)}`.trim(), room: c.room || "", color: c.color || "#24574b", term_label: c.termLabel || "", teacher_name: kv("account")?.name || "", teacher_avatar: kv("account")?.photo || "", join_code: c.joinCode, chat_locked: !!c.chatLocked, archived: !!(c.archived || c._deleted) }),
   students: (s) => ({ id: s.id, class_id: s.classId, student_no: s.no, name: `${s.first} ${s.last}`.trim(), removed: !!s._deleted }),
   assignments: (a) => ({ id: a.id, class_id: a.classId, title: a.title, instructions: a.instructions || "", due_at: a.due ? new Date(a.due).toISOString() : null, max_score: +a.max || 100, term: a.term || "", files: (a.files || []).filter((f) => f.remote).map((f) => ({ name: f.name, size: f.size, path: f.remote })), deleted: !!a._deleted }),
 };
@@ -266,8 +266,8 @@ async function pull() {
     const s = byId("students", r.id);
     if (!s) continue;
     const joined = !!r.student_user && r.approved, pending = !!r.student_user && !r.approved, email = r.student_email || "";
-    if (!!s.joined !== joined || !!s.pending !== pending || (s.joinedEmail || "") !== email) {
-      joinedNow.push({ ...s, joined, pending, joinedEmail: email, joinedAt: r.joined_at });
+    if (!!s.joined !== joined || !!s.pending !== pending || (s.joinedEmail || "") !== email || (s.userId || null) !== (r.student_user || null)) {
+      joinedNow.push({ ...s, joined, pending, joinedEmail: email, joinedAt: r.joined_at, userId: r.student_user || null });
       if (pending && !s.pending) newPending.push(s);
     }
   }
@@ -288,7 +288,7 @@ async function pull() {
   for (const m of msgs || []) {
     const old = byId("messages", m.id);
     if (old && (old.editPending || (old.deleted && !old.deletedSent))) continue; // a change made here that hasn't been sent yet wins
-    const doc = { ...(old || {}), id: m.id, classId: m.class_id, studentId: m.roster_id, body: m.body, fromTeacher: m.from_teacher, senderName: m.sender_name, createdAt: m.created_at, replyTo: m.reply_to, replyName: m.reply_name, replyBody: m.reply_body, editedAt: m.edited_at, deleted: m.deleted, forwarded: m.forwarded, remote: true, read: old ? old.read : m.from_teacher };
+    const doc = { ...(old || {}), id: m.id, classId: m.class_id, studentId: m.roster_id, body: m.body, fromTeacher: m.from_teacher, senderName: m.sender_name, createdAt: m.created_at, sender: m.sender, replyTo: m.reply_to, replyName: m.reply_name, replyBody: m.reply_body, editedAt: m.edited_at, deleted: m.deleted, forwarded: m.forwarded, remote: true, read: old ? old.read : m.from_teacher };
     if (!old) fresh.push(doc); else if (old.body !== m.body || !!old.deleted !== !!m.deleted || old.editedAt !== m.edited_at || !old.remote) changed.push(doc);
   }
   if (fresh.length || changed.length) await saveMany("messages", [...fresh, ...changed], { sync: false });
@@ -338,6 +338,12 @@ export async function disconnectStudent(id) {
   if (error) throw friendly(error) === "offline" ? new Error("You need internet to do this.") : error;
   const s = byId("students", id);
   if (s) await save("students", { ...s, joined: false, pending: false, joinedEmail: "", joinedAt: null, photo: "" }, { sync: false });
+}
+
+// Change the account password (the student website handles "forgot password" links).
+export async function changePassword(pw) {
+  const { error } = await sb.auth.updateUser({ password: pw });
+  if (error) throw /different from the old/i.test(error.message) ? new Error("Choose a password different from your old one.") : friendly(error) === "offline" ? new Error("You need internet to change your password.") : error;
 }
 
 // Let a student who joined with the class code see the class.

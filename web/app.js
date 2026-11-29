@@ -137,7 +137,7 @@ function classCard(c) {
   const todo = dueList().filter((a) => a.class_id === c.id).length, un = unreadOf(c.id);
   return `<a class="ccard" href="#class/${c.id}/grades" data-s="${esc([c.code, c.title, c.section, c.teacher_name].join(" ").toLowerCase())}" style="--c:${esc(c.color || "#24574b")}">
     <div class="cban"><div><span class="ccode">${esc(c.code)}</span><span class="csec">${esc(c.section)}</span></div>${un ? `<em class="badge">${un}</em>` : ""}</div>
-    <div class="cbody"><h3>${esc(c.title)}</h3><div class="teacher">${avatar("", c.teacher_name, "xs")}<span>${esc(c.teacher_name || "Your teacher")}</span></div>
+    <div class="cbody"><h3>${esc(c.title)}</h3><div class="teacher">${avatar(c.teacher_avatar, c.teacher_name, "xs")}<span>${esc(c.teacher_name || "Your teacher")}</span></div>
     ${c.schedule || c.room ? `<div class="meta">${svg("clock")}<span>${[c.schedule, c.room].filter(Boolean).map(esc).join(" · ")}</span></div>` : ""}</div>
     <div class="cfoot"><span class="pill ${d ? (fail ? "bad" : "ok") : ""}">${d ? `${svg("grades")}${esc(d.final?.grade || d.grade)} · ${esc(d.final ? "Final" : g.term)}` : "No grade yet"}</span>${todo ? `<span class="pill warn">${svg("work")}${todo} to do</span>` : ""}${un ? `<span class="pill blue">${svg("chat")}${un} new</span>` : ""}</div></a>`;
 }
@@ -190,7 +190,7 @@ function news() {
   return `<div class="sechead"><h2>Announcements</h2></div>${St.classes.length ? deadlinesCard() : ""}<h3 class="subhead">Posts from your teachers</h3>
   ${St.classes.length > 1 ? `<div class="chips"><button data-feed="all" class="${St.feed === "all" ? "on" : ""}">All classes</button>${St.classes.map((c) => `<button data-feed="${c.id}" class="${St.feed === c.id ? "on" : ""}" style="--c:${esc(c.color)}">${esc(c.code)}</button>`).join("")}</div>` : ""}
   ${list.map((p) => { const c = clsOf(p.class_id) || {}; return `<article class="card post" style="--c:${esc(c.color || "#24574b")}">
-    <div class="phead">${avatar("", c.teacher_name, "sm")}<div><b>${esc(c.teacher_name || "Your teacher")}</b><div class="small mute"><a class="ctag" href="#class/${c.id}/materials">${esc(c.code)}</a> · ${fmt(p.created_at, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</div></div></div>
+    <div class="phead">${avatar(c.teacher_avatar, c.teacher_name, "sm")}<div><b>${esc(c.teacher_name || "Your teacher")}</b><div class="small mute"><a class="ctag" href="#class/${c.id}/materials">${esc(c.code)}</a> · ${fmt(p.created_at, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</div></div></div>
     <h3>${esc(p.title)}</h3>${p.body ? `<p class="pbody">${esc(p.body)}</p>` : ""}
     ${(p.files || []).length ? `<div class="files">${p.files.map((f) => `<button class="att" data-mat="${esc(f.path)}" data-name="${esc(f.name)}">${svg("file")}<span>${esc(f.name)}</span></button>`).join("")}</div>` : ""}</article>`; }).join("") || `<div class="card empty">${St.classes.length ? "No announcements yet. Your teachers' posts show up here." : "Join a class to see announcements from your teacher."}</div>`}`;
 }
@@ -245,7 +245,7 @@ function room() {
   const tabs = [["grades", "Grades", 0], ["work", "Work", todo], ["materials", "Materials", 0], ["chat", "Chat", St.rtab === "chat" ? 0 : un]];
   return `<a class="back" href="#classes">${svg("back")}All classes</a>
   <section class="rhead" style="--c:${esc(c.color || "#24574b")}"><div class="ccode">${esc(c.code)} · ${esc(c.section)}</div><h1>${esc(c.title)}</h1>
-    <div class="rmeta"><span class="teacher">${avatar("", c.teacher_name, "xs")}${esc(c.teacher_name || "Your teacher")}</span>${c.schedule || c.room ? `<span class="meta">${svg("clock")}${[c.schedule, c.room].filter(Boolean).map(esc).join(" · ")}</span>` : ""}</div></section>
+    <div class="rmeta"><span class="teacher">${avatar(c.teacher_avatar, c.teacher_name, "xs")}${esc(c.teacher_name || "Your teacher")}</span>${c.schedule || c.room ? `<span class="meta">${svg("clock")}${[c.schedule, c.room].filter(Boolean).map(esc).join(" · ")}</span>` : ""}</div></section>
   <nav class="rtabs">${tabs.map(([k, l, n]) => `<a href="#class/${c.id}/${k}" class="${St.rtab === k ? "on" : ""}">${svg(k)}${l}${n ? `<em>${n}</em>` : ""}</a>`).join("")}</nav>
   <div class="rbody">${{ grades: roomGrades, work: roomWork, materials: roomMaterials, chat: roomChat }[St.rtab](c)}</div>`;
 }
@@ -307,7 +307,7 @@ const threadMsgs = (c, r) => St.msgs.filter((m) => m.class_id === c.id && (St.ch
 function whoOf(m, c) { return m.sender === St.user.id ? "You" : m.from_teacher ? c.teacher_name || "Teacher" : m.sender_name || "Classmate"; }
 function msgHtml(m, c) {
   const me = m.sender === St.user.id, who = whoOf(m, c);
-  const pic = me ? St.profile?.avatar : m.from_teacher ? "" : (St.photos[c.id] || {})[m.sender];
+  const pic = me ? St.profile?.avatar : m.from_teacher ? c.teacher_avatar : (St.photos[c.id] || {})[m.sender];
   const orig = m.reply_to && St.msgs.find((x) => x.id === m.reply_to);
   const qWho = orig ? whoOf(orig, c) : m.reply_name;
   const quote = m.reply_to || m.reply_body ? `<button class="quote" data-jump="${esc(m.reply_to || "")}"><b>${esc(qWho || "Message")}</b><span>${esc(orig ? (orig.deleted ? "Message deleted" : orig.body) : m.reply_body)}</span></button>` : "";

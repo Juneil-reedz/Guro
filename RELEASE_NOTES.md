@@ -1,7 +1,7 @@
-## Guro 1.0.3
+## Guro 1.0.4
 
-- **Messages:** swipe a message to the right to reply, or use the ⋯ menu on each message to reply, copy, edit, forward or delete it. Replies show who and what they answer. Delete a whole chat from your view with the ⋯ beside the chat name.
-- **Files:** students' handed-in work and shared files download and open in the right program (Word, PDF reader…) instead of a web page.
-- **Student app:** Deadlines (upcoming and history) in Announcements, My progress in Profile, and files open inside the app.
+- **Your profile:** add a photo in Account. Students see it on class cards, announcements and chat. Change your password and turn on dark mode there too.
+- **Your classes at a glance:** each class's average, passing rate, students who need attention, attendance and work handed in.
+- **Messages:** search your chats, and see students' photos beside their messages.
 
-**Download:** `Guro_1.0.3_x64-setup.exe` (recommended) or the `.msi`. Installed copies offer this update automatically.
+**Download:** `Guro_1.0.4_x64-setup.exe` (recommended) or the `.msi`. Installed copies offer this update automatically.

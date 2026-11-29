@@ -1,4 +1,3 @@
-- Messages: reply (swipe a message to the right), edit, forward and delete from the ⋯ menu on each message
-- Delete a chat from your view, and delete messages that don't belong in your class chat
-- Students' files now download and open in the right program instead of a web page
-- Student photos in the Messages list
+- Your profile: add your photo (students see it), change your password, and turn on dark mode in Account
+- Your classes at a glance: average, passing rate, students who need attention, attendance and work handed in for each class
+- Messages: search your chats, and see each student's photo beside their messages
