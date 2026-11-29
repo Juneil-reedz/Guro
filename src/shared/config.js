@@ -2,7 +2,7 @@
 // The publishable key is meant to be public: what each person can see is decided by the database rules (supabase/schema.sql).
 export const SUPABASE_URL = "https://nnncvycvyrjpxeszspvg.supabase.co";
 export const SUPABASE_KEY = "sb_publishable_tuSftoYI2VpyNawC5vMaFQ_PJRH4qzL";
-export const STUDENT_SITE = "https://juneil-reedz.github.io/Guro/";
+export const STUDENT_SITE = "https://guro-virid.vercel.app/";
 export const PRICE_MONTHLY = 499;
 export const TRIAL_DAYS = 30;
 export const FEEDBACK_EMAIL = "areedzgonzales@gmail.com";
