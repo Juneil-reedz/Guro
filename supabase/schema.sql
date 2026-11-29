@@ -313,35 +313,35 @@ alter table public.submissions enable row level security;
 alter table public.messages enable row level security;
 
 drop policy if exists "teacher reads self" on public.teachers;
-create policy "teacher reads self" on public.teachers for select using (id = auth.uid() or public.is_admin());
+create policy "teacher reads self" on public.teachers for select using (id = (select auth.uid()) or public.is_admin());
 
 drop policy if exists "teacher manages classes" on public.classes;
 create policy "teacher manages classes" on public.classes for all
-  using (teacher_id = auth.uid()) with check (teacher_id = auth.uid() and public.teacher_active(auth.uid()));
+  using (teacher_id = (select auth.uid())) with check (teacher_id = (select auth.uid()) and public.teacher_active((select auth.uid())));
 drop policy if exists "students see their classes" on public.classes;
 create policy "students see their classes" on public.classes for select using (public.in_class(id));
 
 drop policy if exists "teacher manages roster" on public.roster;
 create policy "teacher manages roster" on public.roster for all
-  using (public.owns_class(class_id)) with check (public.owns_class(class_id) and public.teacher_active(auth.uid()));
+  using (public.owns_class(class_id)) with check (public.owns_class(class_id) and public.teacher_active((select auth.uid())));
 drop policy if exists "student sees own roster row" on public.roster;
-create policy "student sees own roster row" on public.roster for select using (student_user = auth.uid());
+create policy "student sees own roster row" on public.roster for select using (student_user = (select auth.uid()));
 
 drop policy if exists "teacher manages grades" on public.grades;
 create policy "teacher manages grades" on public.grades for all
-  using (public.owns_class(class_id)) with check (public.owns_class(class_id) and public.teacher_active(auth.uid()));
+  using (public.owns_class(class_id)) with check (public.owns_class(class_id) and public.teacher_active((select auth.uid())));
 drop policy if exists "student sees own grades" on public.grades;
 create policy "student sees own grades" on public.grades for select using (public.my_roster(roster_id));
 
 drop policy if exists "teacher manages posts" on public.posts;
 create policy "teacher manages posts" on public.posts for all
-  using (public.owns_class(class_id)) with check (public.owns_class(class_id) and public.teacher_active(auth.uid()));
+  using (public.owns_class(class_id)) with check (public.owns_class(class_id) and public.teacher_active((select auth.uid())));
 drop policy if exists "students read posts" on public.posts;
 create policy "students read posts" on public.posts for select using (public.in_class(class_id) and not deleted);
 
 drop policy if exists "teacher manages assignments" on public.assignments;
 create policy "teacher manages assignments" on public.assignments for all
-  using (public.owns_class(class_id)) with check (public.owns_class(class_id) and public.teacher_active(auth.uid()));
+  using (public.owns_class(class_id)) with check (public.owns_class(class_id) and public.teacher_active((select auth.uid())));
 drop policy if exists "students read assignments" on public.assignments;
 create policy "students read assignments" on public.assignments for select using (public.in_class(class_id) and not deleted);
 
@@ -349,7 +349,7 @@ drop policy if exists "teacher reads and scores submissions" on public.submissio
 create policy "teacher reads and scores submissions" on public.submissions for select using (public.owns_class(class_id));
 drop policy if exists "teacher scores submissions" on public.submissions;
 create policy "teacher scores submissions" on public.submissions for update
-  using (public.owns_class(class_id)) with check (public.owns_class(class_id) and public.teacher_active(auth.uid()));
+  using (public.owns_class(class_id)) with check (public.owns_class(class_id) and public.teacher_active((select auth.uid())));
 drop policy if exists "student reads own submissions" on public.submissions;
 create policy "student reads own submissions" on public.submissions for select using (public.my_roster(roster_id));
 drop policy if exists "student hands in" on public.submissions;
@@ -365,15 +365,15 @@ create policy "read messages" on public.messages for select using (
 );
 drop policy if exists "send messages" on public.messages;
 create policy "send messages" on public.messages for insert with check (
-  (public.owns_class(class_id) and public.teacher_active(auth.uid()))
+  (public.owns_class(class_id) and public.teacher_active((select auth.uid())))
   or (roster_id is null and public.in_class(class_id))
   or (roster_id is not null and public.my_roster(roster_id) and public.roster_class(roster_id) = class_id)
 );
 drop policy if exists "change messages" on public.messages;
 create policy "change messages" on public.messages for update
-  using (sender = auth.uid() or public.owns_class(class_id)) with check (sender = auth.uid() or public.owns_class(class_id));
+  using (sender = (select auth.uid()) or public.owns_class(class_id)) with check (sender = (select auth.uid()) or public.owns_class(class_id));
 drop policy if exists "delete own messages" on public.messages;
-create policy "delete own messages" on public.messages for delete using (sender = auth.uid() or public.owns_class(class_id));
+create policy "delete own messages" on public.messages for delete using (sender = (select auth.uid()) or public.owns_class(class_id));
 
 -- ---------- feedback and payment references (read by the administrator) ----------
 create table if not exists public.feedback (
@@ -388,9 +388,9 @@ create table if not exists public.feedback (
 );
 alter table public.feedback enable row level security;
 drop policy if exists "anyone signed in sends feedback" on public.feedback;
-create policy "anyone signed in sends feedback" on public.feedback for insert with check (auth.uid() is not null and sender = auth.uid());
+create policy "anyone signed in sends feedback" on public.feedback for insert with check ((select auth.uid()) is not null and sender = (select auth.uid()));
 drop policy if exists "admin reads feedback" on public.feedback;
-create policy "admin reads feedback" on public.feedback for select using (public.is_admin() or sender = auth.uid());
+create policy "admin reads feedback" on public.feedback for select using (public.is_admin() or sender = (select auth.uid()));
 drop policy if exists "admin marks feedback" on public.feedback;
 create policy "admin marks feedback" on public.feedback for update using (public.is_admin());
 
@@ -437,7 +437,7 @@ create policy "guro materials read" on storage.objects for select using (
   bucket_id = 'materials' and (public.owns_class(((storage.foldername(name))[1])::uuid) or public.in_class(((storage.foldername(name))[1])::uuid)));
 drop policy if exists "guro materials write" on storage.objects;
 create policy "guro materials write" on storage.objects for insert with check (
-  bucket_id = 'materials' and public.owns_class(((storage.foldername(name))[1])::uuid) and public.teacher_active(auth.uid()));
+  bucket_id = 'materials' and public.owns_class(((storage.foldername(name))[1])::uuid) and public.teacher_active((select auth.uid())));
 drop policy if exists "guro materials delete" on storage.objects;
 create policy "guro materials delete" on storage.objects for delete using (
   bucket_id = 'materials' and public.owns_class(((storage.foldername(name))[1])::uuid));
@@ -461,21 +461,23 @@ create table if not exists public.profiles (
 );
 alter table public.profiles enable row level security;
 drop policy if exists "own profile read" on public.profiles;
-create policy "own profile read" on public.profiles for select using (id = auth.uid());
+create policy "own profile read" on public.profiles for select using (id = (select auth.uid()));
 drop policy if exists "own profile insert" on public.profiles;
-create policy "own profile insert" on public.profiles for insert with check (id = auth.uid());
+create policy "own profile insert" on public.profiles for insert with check (id = (select auth.uid()));
 drop policy if exists "own profile update" on public.profiles;
-create policy "own profile update" on public.profiles for update using (id = auth.uid()) with check (id = auth.uid());
+create policy "own profile update" on public.profiles for update using (id = (select auth.uid())) with check (id = (select auth.uid()));
 
 -- A teacher sees the photo and name of each student account that joined one of their classes
 -- (waiting or approved), so they can tell it's really their student.
-create or replace function public.teacher_student_photos() returns table (roster_id uuid, display_name text, avatar text, updated_at timestamptz)
+drop function if exists public.teacher_student_photos();
+create or replace function public.teacher_student_photos(p_since timestamptz default null) returns table (roster_id uuid, display_name text, avatar text, updated_at timestamptz)
 language sql stable security definer set search_path = public as $$
-  select r.id, p.display_name, p.avatar, p.updated_at
+  select r.id, p.display_name, p.avatar, greatest(p.updated_at, r.joined_at)
   from public.roster r
   join public.classes c on c.id = r.class_id
   join public.profiles p on p.id = r.student_user
-  where c.teacher_id = auth.uid() and not r.removed;
+  where c.teacher_id = auth.uid() and not r.removed
+    and (p_since is null or p.updated_at > p_since or r.joined_at > p_since);
 $$;
 
 -- Photos of the people in one class (approved students), for the chat. Only members and the teacher can ask.
@@ -504,9 +506,9 @@ create table if not exists public.push_subs (
 );
 alter table public.push_subs enable row level security;
 drop policy if exists "own push subs" on public.push_subs;
-create policy "own push subs" on public.push_subs for select using (user_id = auth.uid());
+create policy "own push subs" on public.push_subs for select using (user_id = (select auth.uid()));
 drop policy if exists "remove own push subs" on public.push_subs;
-create policy "remove own push subs" on public.push_subs for delete using (user_id = auth.uid());
+create policy "remove own push subs" on public.push_subs for delete using (user_id = (select auth.uid()));
 
 -- Save this device for the signed-in user (a shared phone moves to whoever signed in last).
 create or replace function public.save_push_sub(p_endpoint text, p_p256dh text, p_auth text) returns void
@@ -562,6 +564,20 @@ create trigger notify_live after update on public.classes for each row execute f
 drop trigger if exists notify_approved on public.roster;
 create trigger notify_approved after update on public.roster for each row execute function public.notify_students();
 
+-- ---------- speed: indexes for the lookups Guro does most ----------
+create index if not exists classes_teacher_idx on public.classes (teacher_id);
+create index if not exists roster_class_user_idx on public.roster (class_id, student_user) where not removed;
+create index if not exists posts_class_idx on public.posts (class_id, created_at desc);
+create index if not exists assignments_class_idx on public.assignments (class_id);
+create index if not exists submissions_class_idx on public.submissions (class_id, updated_at);
+create index if not exists submissions_roster_idx on public.submissions (roster_id);
+create index if not exists grades_class_idx on public.grades (class_id);
+create index if not exists messages_roster_idx on public.messages (roster_id, created_at) where roster_id is not null;
+create index if not exists push_subs_user_idx on public.push_subs (user_id);
+create index if not exists push_sent_time_idx on public.push_sent (sent_at);
+create index if not exists feedback_time_idx on public.feedback (created_at desc);
+create index if not exists profiles_updated_idx on public.profiles (updated_at);
+
 -- ---------- live chat ----------
 do $$ begin
   if exists (select 1 from pg_publication where pubname = 'supabase_realtime')
@@ -570,5 +586,5 @@ do $$ begin
   end if;
 end $$;
 
-grant execute on function public.ensure_teacher(text, text), public.join_class(text, text), public.my_pending(), public.teacher_student_photos(), public.class_photos(uuid), public.save_push_sub(text, text, text), public.admin_teachers(),
+grant execute on function public.ensure_teacher(text, text), public.join_class(text, text), public.my_pending(), public.teacher_student_photos(timestamptz), public.class_photos(uuid), public.save_push_sub(text, text, text), public.admin_teachers(),
   public.admin_set_plan(uuid, text, int, text), public.teacher_active(uuid), public.is_admin() to authenticated;

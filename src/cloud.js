@@ -272,13 +272,14 @@ async function pull() {
     }
   }
   if (joinedNow.length) await saveMany("students", joinedNow, { sync: false });
-  // Photos students added on the student app (shown next to their name, and when approving).
+  // Photos students added on the student app: only the ones that changed since the last check.
   if ((roster || []).some((r) => r.student_user)) {
-    const { data: pics } = await sb.rpc("teacher_student_photos");
+    const { data: pics } = await sb.rpc("teacher_student_photos", { p_since: cur.photos || null });
     const changed = [];
     for (const x of pics || []) { const s = byId("students", x.roster_id); if (s && (s.photo || "") !== (x.avatar || "")) changed.push({ ...s, photo: x.avatar || "" }); }
-    for (const s of all("students")) if (s.photo && !(pics || []).some((x) => x.roster_id === s.id)) changed.push({ ...s, photo: "" });
     if (changed.length) await saveMany("students", changed, { sync: false });
+    const latest = (pics || []).map((x) => x.updated_at).filter(Boolean).sort().pop();
+    if (latest) cur.photos = latest;
   }
   // New messages.
   // New, edited and deleted messages since the last check.

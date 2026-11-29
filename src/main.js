@@ -687,6 +687,7 @@ document.addEventListener("pointermove", (e) => {
   if (!SW.row) return;
   const dx = e.clientX - SW.x0, dy = e.clientY - SW.y0;
   if (!SW.on) { if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) { SW.row = null; return; } if (dx > 10 && dx > Math.abs(dy)) SW.on = true; else return; }
+  getSelection()?.removeAllRanges();
   SW.dx = Math.max(0, Math.min(dx, 90)); SW.row.style.transform = `translateX(${SW.dx}px)`; SW.row.classList.toggle("swiping", SW.dx > 55);
 });
 const endSwipe = async () => {

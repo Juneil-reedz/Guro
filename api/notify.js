@@ -33,6 +33,8 @@ export default async function handler(req, res) {
         if (e.statusCode === 404 || e.statusCode === 410) await sb.from("push_subs").delete().eq("endpoint", s.endpoint);
       }
     }));
+    // Now and then, forget notifications older than 30 days so the list stays small.
+    if (Math.random() < 0.02) await sb.from("push_sent").delete().lt("sent_at", new Date(Date.now() - 30 * 86400000).toISOString());
     return res.status(200).json({ sent });
   } catch (e) {
     return res.status(500).json({ error: String(e.message || e) });

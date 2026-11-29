@@ -1,3 +1,2 @@
-- Live classes: Start meeting on any class opens a free video meeting in its own window, and students get a notification with a Join button
-- Present while you teach: share your screen in the meeting and keep working in Guro
-- Students can get phone notifications for messages, announcements, new work, grades and live classes
+- Faster syncing: Guro now downloads only student photos that changed
+- Smoother swiping to reply in Messages

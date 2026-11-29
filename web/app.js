@@ -75,7 +75,19 @@ const myName = () => St.profile?.display_name || St.roster[0]?.name || (St.user?
 const initials = (n) => (n || "?").replace(/^(prof\.?|professor|dr\.?|engr\.?|ma'?am|sir|mr\.?|ms\.?|mrs\.?|ustadh|ustadha)\s+/i, "").split(/\s+/).filter(Boolean).map((w) => w[0]).slice(0, 2).join("").toUpperCase() || "?";
 const avatar = (src, name, size = "") => `<span class="avatar ${size}">${src ? `<img src="${esc(src)}" alt="">` : esc(initials(name))}</span>`;
 
+// One copy of each message, oldest first.
+const tidyMsgs = (list) => [...new Map(list.map((x) => [x.id, x])).values()].sort((a, b) => a.created_at.localeCompare(b.created_at));
+// Each class loads its newest messages; older ones load when the student asks for them.
+const MSG_PAGE = 150;
+async function loadOlder(cid) {
+  const oldest = St.msgs.filter((m) => m.class_id === cid).sort((a, b) => a.created_at.localeCompare(b.created_at))[0];
+  const { data, error } = await sb.from("messages").select("*").eq("class_id", cid).lt("created_at", oldest?.created_at || new Date().toISOString()).order("created_at", { ascending: false }).limit(MSG_PAGE);
+  if (error) throw error;
+  St.moreMsgs[cid] = (data || []).length === MSG_PAGE;
+  St.msgs = tidyMsgs([...(data || []), ...St.msgs]);
+}
 async function loadAll() {
+  St.loadedAt = Date.now();
   const uid = St.user.id;
   const [ro, pend, prof] = await Promise.all([
     sb.from("roster").select("*").eq("student_user", uid).eq("removed", false),
@@ -95,9 +107,11 @@ async function loadAll() {
     sb.from("assignments").select("*").in("class_id", ids).order("due_at", { ascending: true, nullsFirst: false }),
     sb.from("submissions").select("*").in("roster_id", St.roster.map((r) => r.id)),
     sb.from("grades").select("*").in("roster_id", St.roster.map((r) => r.id)),
-    sb.from("messages").select("*").in("class_id", ids).order("created_at").limit(1000),
+    Promise.all(ids.map((id) => sb.from("messages").select("*").eq("class_id", id).order("created_at", { ascending: false }).limit(MSG_PAGE))).then((rs) => { const bad = rs.find((r) => r.error); return bad || { data: rs.flatMap((r) => r.data || []).reverse(), more: Object.fromEntries(ids.map((id, i) => [id, (rs[i].data || []).length === MSG_PAGE])) }; }),
   ]);
   for (const r of [c, p, a, s, g, m]) if (r.error) throw r.error;
+  St.moreMsgs = m.more || {};
+  m.data = tidyMsgs(m.data);
   St.photos = {};
   Object.assign(St, { classes: c.data, posts: p.data.filter((x) => !x.deleted), asg: a.data, subs: s.data, grades: g.data, msgs: m.data });
   listen(ids);
@@ -352,7 +366,7 @@ function roomChat(c) {
   const locked = St.chat === "class" && c.chat_locked;
   return `<div class="chathead"><div class="seg"><button data-chat="teacher" class="${St.chat === "teacher" ? "on" : ""}">${esc(c.teacher_name || "Teacher")}</button><button data-chat="class" class="${St.chat === "class" ? "on" : ""}">Class chat</button></div><button class="dots big" data-act="chatmenu" aria-label="Chat options">${svg("dots")}</button></div>
   ${locked ? '<p class="small mute">Only your teacher can post here.</p>' : ""}
-  <div class="msgs" id="msgs">${list.map((m) => msgHtml(m, c)).join("") || `<p class="empty">${cleared ? "You cleared this chat. New messages show here." : St.chat === "teacher" ? "Send your teacher a message. Only you and your teacher can see it." : "No messages in the class chat yet."}</p>`}</div>
+  <div class="msgs" id="msgs">${St.moreMsgs?.[c.id] ? `<button class="btn sm older" data-act="older">Show older messages</button>` : ""}${list.map((m) => msgHtml(m, c)).join("") || `<p class="empty">${cleared ? "You cleared this chat. New messages show here." : St.chat === "teacher" ? "Send your teacher a message. Only you and your teacher can see it." : "No messages in the class chat yet."}</p>`}</div>
   ${locked ? "" : `<div class="composer"><div class="cwrap">${composeBar(c)}<div class="crow"><input id="msgin" placeholder="${St.edit ? "Edit your message" : St.chat === "teacher" ? "Message your teacher" : "Message the class"}" autocomplete="off" value="${St.edit ? esc(St.msgs.find((x) => x.id === St.edit)?.body || "") : ""}"><button class="btn pri" data-act="send">${St.edit ? "Save" : "Send"}</button></div></div></div>`}`;
 }
 const clearKey = (cid) => `guro-cleared-${St.user.id}-${cid}-${St.chat}`;
@@ -456,6 +470,18 @@ async function shrinkPhoto(file) {
   cv.getContext("2d").drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, out, out);
   return cv.toDataURL("image/jpeg", 0.82);
 }
+// Phone photos of written work are often 4-8 MB. Resize big pictures (to 1800 px, still very readable) so
+// uploads are quicker on mobile data and storage lasts much longer. Other files go up unchanged.
+async function shrinkUpload(file) {
+  if (!/^image\/(jpeg|png|webp|heic|heif)$/i.test(file.type) || file.size < 1200000) return file;
+  try {
+    const img = await createImageBitmap(file), k = Math.min(1, 1800 / Math.max(img.width, img.height));
+    const cv = document.createElement("canvas"); cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+    cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
+    const blob = await new Promise((ok) => cv.toBlob(ok, "image/jpeg", 0.85));
+    return blob && blob.size < file.size ? new File([blob], file.name.replace(/\.\w+$/, "") + ".jpg", { type: "image/jpeg" }) : file;
+  } catch { return file; }
+}
 async function saveProfile(patch) {
   const { data, error } = await sb.from("profiles").upsert({ id: St.user.id, display_name: St.profile?.display_name || "", avatar: St.profile?.avatar || "", ...patch, updated_at: new Date().toISOString() }).select().single();
   if (error) throw error;
@@ -552,6 +578,7 @@ document.addEventListener("click", async (e) => {
   switch (d.act) {
     case "joinform": return openSheet(`<h2>Join a class</h2><p class="small mute">Ask your teacher for the class code. Use your student number exactly as the school gave it. Your teacher approves you before the class opens.</p>${joinFields()}`);
     case "closesheet": return closeSheet();
+    case "older": return busy(t, "Loading", async () => { const y = document.body.scrollHeight - scrollY; await loadOlder(St.room); render(); scrollTo(0, document.body.scrollHeight - y); });
     case "pushon": return busy(t, "", async () => { try { await enablePush(); } catch (x) { notify("err", "Couldn't turn on notifications", errText(x), 7000); } });
     case "pushoff": return busy(t, "", disablePush);
     case "pushlater": localStorage.setItem("guro-push-later", "1"); render(); return notify("info", "You can turn them on later", "In Profile → Settings.");
@@ -668,7 +695,8 @@ document.addEventListener("change", async (e) => {
     label.innerHTML = `<span class="spin"></span> Uploading ${files.length} file${files.length > 1 ? "s" : ""}…`;
     try {
       const up = [];
-      for (const f of files) {
+      for (const f0 of files) {
+        const f = await shrinkUpload(f0);
         const path = `${a.class_id}/${a.id}/${r.id}/${Date.now()}-${f.name.replace(/[^\w.\- ()]+/g, "_")}`;
         const { error } = await sb.storage.from("work").upload(path, f, { upsert: false });
         if (error) throw error;
@@ -697,6 +725,7 @@ document.addEventListener("pointermove", (e) => {
   if (!SW.row) return;
   const dx = e.clientX - SW.x0, dy = e.clientY - SW.y0;
   if (!SW.on) { if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) { SW.row = null; return; } if (dx > 10 && dx > Math.abs(dy)) SW.on = true; else return; }
+  getSelection()?.removeAllRanges();
   SW.dx = Math.max(0, Math.min(dx, 90));
   SW.row.style.transform = `translateX(${SW.dx}px)`;
   SW.row.classList.toggle("swiping", SW.dx > 55);
@@ -785,5 +814,13 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) chec
   if (kind === "signup" && St.user) notify("ok", "Email confirmed", "Your account is ready. Now join your class with its code.", 6000);
   if (St.user) { const soon = dueSoon().sort((a, b) => a.due - b.due); if (soon[0]) setTimeout(() => notify("info", `${soon[0].a.title} is due ${relDue(soon[0].due)}`, `${soon[0].c.code}${soon.length > 1 ? ` · and ${soon.length - 1} more due soon` : ""}`, 7000), 900); }
   sb.auth.onAuthStateChange((ev) => { if (ev === "SIGNED_OUT") { St.user = null; render(); } if (ev === "PASSWORD_RECOVERY") newPasswordScreen(false); });
-  addEventListener("focus", () => { if (St.user && !$("sheet")) loadAll().then(render).catch(() => {}); });
+  // Refresh when the student comes back, at most once a minute. Live chat disconnects while Guro is in the
+  // background, so idle phones don't hold a connection open.
+  const back = () => { if (!St.user || $("sheet")) return; if (!St.channel && St.classes.length) listen(St.classes.map((c) => c.id)); if (Date.now() - (St.loadedAt || 0) > 60000) loadAll().then(render).catch(() => {}); };
+  addEventListener("focus", back);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) return back();
+    clearTimeout(St.idleT);
+    St.idleT = setTimeout(() => { if (document.hidden && St.channel) { sb.removeChannel(St.channel); St.channel = null; } }, 30000);
+  });
 })();
