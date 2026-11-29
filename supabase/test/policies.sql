@@ -102,6 +102,32 @@ select count(*) as teachers_visible_to_admin from public.admin_teachers();
 select plan, paid_until > now() + interval '27 days' as one_month_added from public.admin_set_plan((select id from public.teachers where email = 'teacher@a.com'), 'paid', 1, 'GCash ref 123');
 select pg_temp.as_user('00000000-0000-0000-0000-00000000000a', 'teacher@a.com');
 insert into public.posts (id, class_id, title) values (gen_random_uuid(), '10000000-0000-0000-0000-000000000001', 'paid again');
+-- The same student in two teachers' classes: each teacher sees only their own class; the student sees both.
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000b', 'teacher@b.com');
+insert into public.classes (id, code, title, join_code) values ('10000000-0000-0000-0000-0000000000b1', 'GE 5', 'Purposive Communication', 'B5B-777');
+insert into public.roster (id, class_id, student_no, name) values ('20000000-0000-0000-0000-0000000000b1', '10000000-0000-0000-0000-0000000000b1', '2026-001', 'Bea Bautista');
+insert into public.grades (roster_id, class_id, term, data) values ('20000000-0000-0000-0000-0000000000b1', '10000000-0000-0000-0000-0000000000b1', 'Midterm', '{"grade":"3.00"}');
+insert into public.messages (class_id, roster_id, body) values ('10000000-0000-0000-0000-0000000000b1', '20000000-0000-0000-0000-0000000000b1', 'Bea, please see me.');
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001', 'stu1@x.com');
+select public.join_class('B5B-777', '2026-001');
+do $$ begin
+  if (select count(*) from public.classes) <> 2 then raise exception 'FAIL: shared student should see both classes'; end if;
+  if (select string_agg(data->>'grade', ',' order by data->>'grade') from public.grades) <> '1.50,3.00' then raise exception 'FAIL: shared student should see both own grades'; end if;
+end $$;
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000b', 'teacher@b.com');
+do $$ begin
+  if (select count(*) from public.classes) <> 1 then raise exception 'FAIL: teacher B sees another teacher''s class of a shared student'; end if;
+  if (select count(*) from public.roster) <> 1 then raise exception 'FAIL: teacher B sees teacher A''s roster rows'; end if;
+  if exists (select 1 from public.grades where data->>'grade' <> '3.00') then raise exception 'FAIL: teacher B sees teacher A''s grade for a shared student'; end if;
+  if exists (select 1 from public.messages where class_id <> '10000000-0000-0000-0000-0000000000b1') then raise exception 'FAIL: teacher B sees teacher A''s messages'; end if;
+  if (select count(*) from public.submissions) <> 0 then raise exception 'FAIL: teacher B sees work handed in to teacher A'; end if;
+end $$;
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a', 'teacher@a.com');
+do $$ begin
+  if exists (select 1 from public.grades where data->>'grade' = '3.00') then raise exception 'FAIL: teacher A sees teacher B''s grade for a shared student'; end if;
+  if exists (select 1 from public.messages where body = 'Bea, please see me.') then raise exception 'FAIL: teacher A sees teacher B''s private message'; end if;
+end $$;
+select 'SHARED STUDENT CHECKS PASSED' as result;
 select 'ALL PRIVACY CHECKS PASSED' as result;
 select pg_temp.as_user('00000000-0000-0000-0000-000000000001', 'stu1@x.com');
 insert into public.feedback (sender, email, kind, body) values ('00000000-0000-0000-0000-000000000001', 'stu1@x.com', 'Idea', 'Dark mode please');
