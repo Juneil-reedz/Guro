@@ -217,12 +217,12 @@ async function pull() {
   if (!ids.length) return { messages: 0, submissions: 0 };
   const cur = kv("cursor", {}) || {};
   // Who has joined on the student app.
-  const { data: roster, error: e1 } = await sb.from("roster").select("id, student_user, joined_at").in("class_id", ids);
+  const { data: roster, error: e1 } = await sb.from("roster").select("id, student_user, student_email, joined_at").in("class_id", ids);
   if (e1) throw e1;
   const joinedNow = [];
   for (const r of roster || []) {
     const s = byId("students", r.id);
-    if (s && !!s.joined !== !!r.student_user) joinedNow.push({ ...s, joined: !!r.student_user, joinedAt: r.joined_at });
+    if (s && (!!s.joined !== !!r.student_user || (s.joinedEmail || "") !== (r.student_email || ""))) joinedNow.push({ ...s, joined: !!r.student_user, joinedEmail: r.student_email || "", joinedAt: r.joined_at });
   }
   if (joinedNow.length) await saveMany("students", joinedNow, { sync: false });
   // New messages.
@@ -268,6 +268,14 @@ export function syncNow() {
     }
   })();
   return running;
+}
+
+// Unlink the student-app account from a student, e.g. when someone else joined with their number.
+export async function disconnectStudent(id) {
+  const { error } = await sb.from("roster").update({ student_user: null, student_email: "", joined_at: null }).eq("id", id);
+  if (error) throw friendly(error) === "offline" ? new Error("You need internet to do this.") : error;
+  const s = byId("students", id);
+  if (s) await save("students", { ...s, joined: false, joinedEmail: "", joinedAt: null }, { sync: false });
 }
 
 export async function fileUrl(bucket, path) {

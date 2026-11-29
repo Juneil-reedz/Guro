@@ -117,6 +117,8 @@ language sql stable security definer set search_path = public as $$
 $$;
 
 -- A student joins with the class code and their student number. The teacher's roster must have that number.
+alter table public.roster add column if not exists student_email text not null default '';
+
 create or replace function public.join_class(p_code text, p_student_no text) returns json
 language plpgsql security definer set search_path = public as $$
 declare c public.classes; r public.roster;
@@ -129,7 +131,7 @@ begin
   if r.student_user is not null and r.student_user <> auth.uid() then
     raise exception 'Another account already joined with this student number. Ask your teacher to reset it.';
   end if;
-  update public.roster set student_user = auth.uid(), joined_at = coalesce(joined_at, now()), updated_at = now() where id = r.id;
+  update public.roster set student_user = auth.uid(), student_email = coalesce(auth.jwt() ->> 'email', ''), joined_at = coalesce(joined_at, now()), updated_at = now() where id = r.id;
   return json_build_object('class_id', c.id, 'code', c.code, 'title', c.title, 'section', c.section, 'name', r.name);
 end $$;
 

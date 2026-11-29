@@ -189,7 +189,8 @@ function studentsTab(c) {
 
 export function studentDetail(c, s) {
   const sc = scoresOf(c.id)[s.id] || {}, a = attendanceOf(attOf(c.id), s.id);
-  return `<div class="row between"><div class="stu" style="--c:${c.color}"><div class="av" style="width:48px;height:48px">${ini(s)}</div><div><h2>${esc(s.first)} ${esc(s.last)}</h2><div class="mute">${esc(s.no)} · ${esc(c.code)} ${esc(c.section)}${s.joined ? " · on the student app" : ""}</div></div></div><button class="btn sm" data-act="close">Close</button></div>
+  return `<div class="row between"><div class="stu" style="--c:${c.color}"><div class="av" style="width:48px;height:48px">${ini(s)}</div><div><h2>${esc(s.first)} ${esc(s.last)}</h2><div class="mute">${esc(s.no)} · ${esc(c.code)} ${esc(c.section)}</div></div></div><button class="btn sm" data-act="close">Close</button></div>
+   <div class="joinbox">${s.joined ? `<div><b>On the student app</b><div class="small mute">Joined as ${esc(s.joinedEmail || "a student account")}. If this isn't the student's own email, disconnect it and the right account can join again.</div></div><button class="btn sm danger" data-act="unjoin" data-id="${s.id}">Disconnect</button>` : `<div><b>Not on the student app yet</b><div class="small mute">They join with your class code and student number ${esc(s.no)}.</div></div>`}</div>
    ${TERMS.map((t) => { const p = termPct(c, t, sc); return `<div class="row between"><span>${t}</span><b style="font-size:20px">${p === null ? "—" : p.toFixed(1) + "% · " + transmute(c, p)}</b></div>`; }).join("")}
    <div class="row between"><span>Attendance</span><b>${a.P} present · ${a.L} late · ${a.A} absent · ${a.E} excused</b></div>
    <label>Private notes (only you see these)<textarea id="s_notes" placeholder="e.g. Talked to parent on Nov 20; needs to submit Lab 3.">${esc(s.notes || "")}</textarea></label>

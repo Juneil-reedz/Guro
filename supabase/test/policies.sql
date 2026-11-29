@@ -128,6 +128,19 @@ do $$ begin
   if exists (select 1 from public.messages where body = 'Bea, please see me.') then raise exception 'FAIL: teacher A sees teacher B''s private message'; end if;
 end $$;
 select 'SHARED STUDENT CHECKS PASSED' as result;
+-- Someone else tries Bea's student number; the teacher sees who joined and can disconnect them.
+select pg_temp.as_user('00000000-0000-0000-0000-000000000002', 'stu2@x.com');
+do $$ begin
+  begin perform public.join_class('7KQ-24M', '2026-001'); raise exception 'FAIL: second account took a joined student number';
+  exception when raise_exception then if sqlerrm like 'FAIL%' then raise; end if; end;
+end $$;
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a', 'teacher@a.com');
+do $$ begin if (select student_email from public.roster where id = '20000000-0000-0000-0000-000000000001') <> 'stu1@x.com' then raise exception 'FAIL: teacher can''t see which email joined'; end if; end $$;
+update public.roster set student_user = null, student_email = '', joined_at = null where id = '20000000-0000-0000-0000-000000000001';
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001', 'stu1@x.com');
+do $$ begin if exists (select 1 from public.grades where class_id = '10000000-0000-0000-0000-000000000001') then raise exception 'FAIL: disconnected account still sees grades'; end if; end $$;
+select public.join_class('7KQ-24M', '2026-001');
+select 'JOIN CHECKS PASSED' as result;
 select 'ALL PRIVACY CHECKS PASSED' as result;
 select pg_temp.as_user('00000000-0000-0000-0000-000000000001', 'stu1@x.com');
 insert into public.feedback (sender, email, kind, body) values ('00000000-0000-0000-0000-000000000001', 'stu1@x.com', 'Idea', 'Dark mode please');

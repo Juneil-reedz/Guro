@@ -5,7 +5,7 @@ import "@fontsource/lexend/700.css";
 import "./styles.css";
 import { $, esc, icon, notify, fail, busy, flag, loading, openM, closeM, confirmBox, uid, val, sleep, todayISO, fmtDate, errText, hm } from "./ui.js";
 import { call, load, save, saveMany, remove, all, byId, ofClass, kv, kvSet, isDesktop, openPath, openUrl, D } from "./db.js";
-import { sb, SYNC, syncNow, signIn, signUp, signOut, resetPassword, resendConfirmation, accountActive, daysLeft, updateProfile, sendFeedback, fileUrl, downloadTo } from "./cloud.js";
+import { sb, SYNC, syncNow, signIn, signUp, signOut, resetPassword, resendConfirmation, disconnectStudent, accountActive, daysLeft, updateProfile, sendFeedback, fileUrl, downloadTo } from "./cloud.js";
 import { defaultComps, DEFAULT_TRANS, TERMS, termPct, transmute, compPct, finalPct, attendanceOf, atRisk, passing, snapshot } from "./grades.js";
 import * as V from "./views.js";
 import { S, MARK, classes, students, scoresOf, attOf } from "./views.js";
@@ -208,6 +208,7 @@ async function action(act, t, d, e) {
       return notify("ok", "Saved", `${val("s_first")} ${val("s_last")}`);
     }
     case "delstu": return confirmBox("Remove this student from the class?", "Their scores and attendance in this class are removed too, and they lose access on the student app.", "Remove", async () => { const s = byId("students", d.id); await remove("students", s.id); afterChange(); await render(true); notify("ok", "Student removed", `${s.first} ${s.last}`); }, true);
+    case "unjoin": { const s = byId("students", d.id); return confirmBox(`Disconnect ${s.first} ${s.last} from the student app?`, `The account ${s.joinedEmail || ""} loses access to this class right away: grades, work and messages. The right student can then join again with the class code and student number.`, "Disconnect", async () => { await disconnectStudent(s.id); await render(true); notify("ok", "Disconnected", `${s.first} ${s.last} can join again with the class code.`); }, true); }
     case "msgstudent": { const s = byId("students", d.id); closeM(); S.msg.key = s.classId + "|" + s.id; location.hash = "messages"; return render(); }
 
     /* ---------- class record ---------- */

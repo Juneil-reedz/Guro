@@ -279,3 +279,6 @@ input.bad,select.bad,textarea.bad{border-color:var(--red);box-shadow:0 0 0 3px c
 a.av{text-decoration:none}
 .mailnote{border:1px solid color-mix(in srgb,var(--good) 35%,transparent);background:var(--goodbg);border-radius:14px;padding:14px 16px;display:grid;gap:6px;font-size:14px;line-height:1.5}
 .mailnote b{color:var(--good)}.mailnote p{margin:0}.mailnote .linkbtn{justify-self:start;padding:0}
+.joinbox{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
+.joinbox .small{margin-top:2px;line-height:1.45}
+.joinbox .btn{flex:none;white-space:nowrap}
