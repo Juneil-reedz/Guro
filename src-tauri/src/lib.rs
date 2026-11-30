@@ -1,4 +1,6 @@
 pub mod store;
+#[cfg(any(feature = "desktop", test))]
+mod local_inbox;
 
 #[cfg(feature = "desktop")]
 mod desktop {
@@ -13,6 +15,16 @@ mod desktop {
     fn api(state: State<'_, App>, cmd: String, args: Option<Value>) -> Result<Value, String> {
         let mut s = state.0.lock().map_err(|_| "Guro is busy. Try again.".to_string())?;
         dispatch(&mut s, &cmd, &args.unwrap_or(Value::Null))
+    }
+
+    #[tauri::command]
+    fn list_local_submissions(path: String) -> Result<Value, String> {
+        crate::local_inbox::list(std::path::Path::new(&path))
+    }
+
+    #[tauri::command]
+    fn save_local_attachment(path: String, sender: String, id: String, destination: String) -> Result<(), String> {
+        crate::local_inbox::save_attachment(std::path::Path::new(&path), &sender, &id, std::path::Path::new(&destination))
     }
 
     #[tauri::command]
@@ -49,7 +61,7 @@ mod desktop {
                 app.manage(App(Mutex::new(store)));
                 Ok(())
             })
-            .invoke_handler(tauri::generate_handler![api, open_path])
+            .invoke_handler(tauri::generate_handler![api, open_path, list_local_submissions, save_local_attachment])
             .run(tauri::generate_context!())
             .expect("error while running Guro");
     }
