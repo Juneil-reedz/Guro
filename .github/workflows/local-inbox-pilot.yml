@@ -26,9 +26,10 @@ jobs:
         run: cargo test --locked --lib --no-default-features
         working-directory: src-tauri
       - name: Test local sync
-        shell: pwsh
+        shell: bash
         run: |
-          $env:GURO_OPENSSL = 'C:/Program Files/Git/mingw64/bin/openssl.exe'
+          openssl_path=$(command -v openssl)
+          export GURO_OPENSSL="$(cygpath -w "$openssl_path")"
           node --test 'sync-prototype/*.test.mjs'
       - name: Configure separate pilot app
         shell: pwsh
