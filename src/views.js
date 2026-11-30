@@ -1,7 +1,7 @@
 // The teacher app's screens. Each view returns HTML from the data in memory (db.js).
 
 import { esc, icon, hm, mins, days1, dayName, fmtDate, fmtTime, ago, bytes, todayISO, DAYS } from "./ui.js";
-import { all, byId, ofClass, kv } from "./db.js";
+import { all, byId, ofClass, kv, isDesktop } from "./db.js";
 import { compPct, termPct, transmute, passing, missingCount, attendanceOf, atRisk, finalPct, TERMS, DEFAULT_TRANS, PERIOD_SETS, termsOf, lastTerm, periodWeights } from "./grades.js";
 import { accountActive, daysLeft, SYNC } from "./cloud.js";
 import { STUDENT_SITE, PRICE_MONTHLY } from "./shared/config.js";
@@ -32,9 +32,25 @@ const unread = () => all("messages").filter((m) => !m.read && !m.fromTeacher).le
 
 export function nav(k) {
   const items = [["today", "Today", "today"], ["classes", "My classes", "cls"], ["messages", "Messages", "chat"], ["schedule", "Schedule & tasks", "cal"], ["lessons", "Lessons & materials", "book"], ["reports", "Reports", "rep"]];
+  if (isDesktop()) items.splice(3, 0, ["local-inbox", "Local inbox", "task"]);
   const un = unread();
   return items.map((n) => `<a href="#${n[0]}" class="${k === n[0] ? "on" : ""}" title="${n[1]}">${icon(n[2])}<span>${n[1]}</span>${n[0] === "messages" && un ? `<span class="badge">${un}</span>` : ""}</a>`).join("")
     + (classes().length ? `<div class="lab">Classes</div>` + classes().map((c) => `<a class="cls ${k === "class-" + c.id ? "on" : ""}" href="#class-${c.id}" title="${esc(c.code)}"><span class="dot" style="background:${c.color}"></span><span>${esc(c.code)} · ${esc(c.section)}</span></a>`).join("") : "");
+}
+
+export function localInbox(path, rows, error) {
+  const controls = `<div class="row"><button class="btn" data-act="local-db">${path ? "Change database" : "Choose database"}</button>${path ? '<button class="btn" data-act="local-refresh">Refresh</button>' : ""}</div>`;
+  const title = head("Local inbox", "Review submissions saved by the local sync receiver on this computer.", controls);
+  if (error) return title + empty("Could not read the inbox", esc(error));
+  if (!path) return title + empty("Choose a receiver database", "Select the teacher.db file created by the Guro local sync pilot.");
+  if (!rows.length) return title + empty("No local submissions yet", "Refresh after a paired student syncs their work.");
+  return title + `<p class="small mute">Most recent 100 submissions</p>${rows.map((row) => `
+    <article class="card">
+      <h2>${esc(row.sender)}</h2>
+      <p class="small mute">${esc(row.id)}</p>
+      <p>${esc(row.text).replace(/\r?\n/g, "<br>")}</p>
+      ${row.attachment ? `<button class="btn sm" data-act="local-save" data-sender="${esc(row.sender)}" data-id="${esc(row.id)}" data-name="${esc(row.attachment)}">Save attachment · ${esc(row.attachment)}</button>` : ""}
+    </article>`).join("")}`;
 }
 
 /* ---------- Today ---------- */

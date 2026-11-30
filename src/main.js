@@ -18,6 +18,7 @@ document.querySelectorAll(".mark").forEach((m) => (m.innerHTML = MARK));
 
 /* ================= rendering ================= */
 let renderSeq = 0;
+let localInboxPath = null;
 function route() { return location.hash.slice(1) || "today"; }
 export async function render(still) {
   if (!kv("account")) return;
@@ -32,6 +33,15 @@ export async function render(still) {
   let html;
   if (k.startsWith("class-")) html = V.classPage(k.slice(6));
   else if (k === "account") html = V.account({ ...INFO, backups: await call("backups").catch(() => []) });
+  else if (k === "local-inbox" && isDesktop()) {
+    const path = localInboxPath;
+    try {
+      const rows = path ? await localInboxCommand("list_local_submissions", { path }) : [];
+      html = V.localInbox(path, rows);
+    } catch (error) {
+      html = V.localInbox(path, [], errText(error));
+    }
+  }
   else html = ({ today: V.today, classes: V.classList, messages: V.messages, schedule: V.schedule, lessons: V.lessons, reports: V.reports }[k] || V.today)();
   if (seq !== renderSeq) return;
   $("page").innerHTML = banner() + html;
@@ -80,6 +90,12 @@ function canEdit() {
   return false;
 }
 const READONLY_OK = new Set(["close", "theme", "sync", "signout", "feedback", "sendfeedback", "sendpay", "askpay", "copysite", "opensite", "checkupdate", "install", "update", "openfolder", "backup", "restore", "printrep", "exportrep", "openfile", "openwork", "openpostfile", "downloadall", "copyinvite", "mkquiz", "printquiz", "saveprofile", "cancelatt"]);
+for (const act of ["local-db", "local-refresh", "local-save"]) READONLY_OK.add(act);
+
+async function localInboxCommand(command, args) {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke(command, args);
+}
 
 /* ================= helpers for actions ================= */
 const cur = () => byId("classes", route().slice(6));
@@ -135,6 +151,24 @@ document.addEventListener("click", async (e) => {
 async function action(act, t, d, e) {
   const c = cur();
   switch (act) {
+    case "local-db": {
+      const { open } = await import("@tauri-apps/plugin-dialog");
+      const path = await open({ title: "Choose the teacher inbox database", filters: [{ name: "SQLite database", extensions: ["db", "sqlite", "sqlite3"] }] });
+      if (typeof path !== "string") return;
+      localInboxPath = path;
+      return render(true);
+    }
+    case "local-refresh": return render(true);
+    case "local-save": {
+      const path = localInboxPath;
+      if (!path) return;
+      const { save: chooseDestination } = await import("@tauri-apps/plugin-dialog");
+      const name = d.name.replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").replace(/^[. ]+|[. ]+$/g, "");
+      const destination = await chooseDestination({ title: "Save a copy of the attachment", defaultPath: name || "attachment" });
+      if (!destination) return;
+      await localInboxCommand("save_local_attachment", { path, sender: d.sender, id: d.id, destination });
+      return notify("ok", "Attachment saved");
+    }
     case "close": return closeM();
     case "theme": { const dk = document.documentElement.classList.toggle("dark"); try { localStorage.setItem("guro-theme", dk ? "dark" : "light"); } catch {} themeBtn(); return; }
     case "sync": {
@@ -471,7 +505,7 @@ async function action(act, t, d, e) {
 
     /* ---------- account ---------- */
     case "saveprofile": return busy(t, "Saving", async () => { if (!val("p_name")) return flag("p_name", "Enter your name"); await updateProfile(val("p_name"), val("p_school")); await render(true); notify("ok", "Profile saved", "Students see your name on the student app."); });
-    case "signout": return confirmBox("Sign out of Guro?", "Your records stay on this computer. You need internet to sign in again.", "Sign out", async () => { await signOut(); showWelcome(); notify("info", "Signed out", "See you again!"); });
+    case "signout": return confirmBox("Sign out of Guro?", "Your records stay on this computer. You need internet to sign in again.", "Sign out", async () => { await signOut(); localInboxPath = null; showWelcome(); notify("info", "Signed out", "See you again!"); });
     case "sendpay": { const ref = val("pay_ref"); if (!ref) return flag("pay_ref", "Enter the payment reference number"); return busy(t, "Sending", async () => { await sendFeedback("Payment", `Payment for ${val("pay_m")} month(s), ₱${(+val("pay_m") * PRICE_MONTHLY).toLocaleString()}. Reference: ${ref}`, `Guro ${INFO.version}`); $("pay_ref").value = ""; notify("ok", "Payment reference sent", "Your subscription is turned on once it's checked, usually within the day.", 7000); }); }
     case "askpay": return busy(t, "Sending", async () => { await sendFeedback("Payment", "Please send me the GCash or bank details for the Guro subscription.", `Guro ${INFO.version}`); notify("ok", "Request sent", `The Guro team will email ${kv("account")?.email || "you"} with the payment details.`, 7000); });
     case "copysite": await navigator.clipboard.writeText(STUDENT_SITE); return notify("ok", "Link copied", STUDENT_SITE);
@@ -598,6 +632,10 @@ function feedbackForm() {
 /* ================= updates ================= */
 const UPD = { pending: null };
 async function checkUpdate(quiet) {
+  if (import.meta.env.VITE_LOCAL_INBOX_PILOT === "1") {
+    if (!quiet) notify("info", "Automatic updates are disabled in the pilot build");
+    return;
+  }
   if (!isDesktop()) { if (!quiet) notify("info", "Updates work in the installed app"); return; }
   try {
     const { check } = await import("@tauri-apps/plugin-updater");
