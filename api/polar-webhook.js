@@ -26,11 +26,13 @@ export function paidThrough(subscriptions, product) {
 
 export default async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).end();
-  const { POLAR_WEBHOOK_SECRET: secret, POLAR_TEACHER_PRODUCT_ID: product, SUPABASE_SERVICE_ROLE_KEY: key } = process.env;
-  const database = process.env.POLAR_SUPABASE_URL || SUPABASE_URL;
-  if (!secret || !product || !key || (process.env.POLAR_ENV === "sandbox" && new URL(database).origin === new URL(SUPABASE_URL).origin)) {
-    return res.status(503).end();
-  }
+  const { POLAR_WEBHOOK_SECRET: secret, POLAR_TEACHER_PRODUCT_ID: product, SUPABASE_SERVICE_ROLE_KEY: key,
+    POLAR_ENV, POLAR_SUPABASE_URL, POLAR_WEBHOOK_VERIFY_ONLY, VERCEL_ENV } = process.env;
+  const verifyOnly = POLAR_WEBHOOK_VERIFY_ONLY === "1";
+  if (verifyOnly && (POLAR_ENV !== "sandbox" || VERCEL_ENV !== "preview")) return res.status(503).end();
+  const database = POLAR_SUPABASE_URL || SUPABASE_URL;
+  if (!secret || (!verifyOnly && (!product || !key ||
+      (POLAR_ENV === "sandbox" && new URL(database).origin === new URL(SUPABASE_URL).origin)))) return res.status(503).end();
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
@@ -44,6 +46,11 @@ export default async function handler(req, res) {
   let event;
   try { event = JSON.parse(body.toString("utf8")); }
   catch { return res.status(400).end(); }
+  if (!event || typeof event.type !== "string") return res.status(400).end();
+  if (verifyOnly) {
+    res.setHeader("X-Pandu-Webhook-Mode", "verify-only");
+    return res.status(204).end();
+  }
   if (event.type !== "customer.state_changed") return res.status(204).end();
   const user = event.data?.external_id;
   if (typeof user !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(user)) return res.status(204).end();
