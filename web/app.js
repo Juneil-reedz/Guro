@@ -1,4 +1,4 @@
-// The Guro student website: a portal of class cards. Each class opens a room with the student's own
+// The Pandu student website: a portal of class cards. Each class opens a room with the student's own
 // grades, work to hand in, and chat with the teacher. Also announcements from all classes and a profile.
 import "@fontsource/lexend/400.css";
 import "@fontsource/lexend/600.css";
@@ -94,13 +94,18 @@ async function loadAll() {
     sb.rpc("my_pending"),
     sb.from("profiles").select("*").eq("id", uid).maybeSingle(),
   ]);
+  if (St.user?.id !== uid) return;
   if (ro.error) throw ro.error;
   // Classes the teacher hasn't approved yet show as "waiting" with no content.
   St.pending = pend.data || [];
   St.profile = prof.data || null;
   St.roster = (ro.data || []).filter((r) => r.approved);
   const ids = St.roster.map((r) => r.class_id);
-  if (!ids.length) { Object.assign(St, { classes: [], posts: [], asg: [], subs: [], grades: [], msgs: [] }); return; }
+  if (!ids.length) {
+    Object.assign(St, { classes: [], posts: [], asg: [], subs: [], grades: [], msgs: [] });
+    saveOfflineAssignments(uid);
+    return;
+  }
   const [c, p, a, s, g, m] = await Promise.all([
     sb.from("classes").select("*").in("id", ids).eq("archived", false),
     sb.from("posts").select("*").in("class_id", ids).order("created_at", { ascending: false }).limit(100),
@@ -109,11 +114,13 @@ async function loadAll() {
     sb.from("grades").select("*").in("roster_id", St.roster.map((r) => r.id)),
     Promise.all(ids.map((id) => sb.from("messages").select("*").eq("class_id", id).order("created_at", { ascending: false }).limit(MSG_PAGE))).then((rs) => { const bad = rs.find((r) => r.error); return bad || { data: rs.flatMap((r) => r.data || []).reverse(), more: Object.fromEntries(ids.map((id, i) => [id, (rs[i].data || []).length === MSG_PAGE])) }; }),
   ]);
+  if (St.user?.id !== uid) return;
   for (const r of [c, p, a, s, g, m]) if (r.error) throw r.error;
   St.moreMsgs = m.more || {};
   m.data = tidyMsgs(m.data);
   St.photos = {};
   Object.assign(St, { classes: c.data, posts: p.data.filter((x) => !x.deleted), asg: a.data, subs: s.data, grades: g.data, msgs: m.data });
+  saveOfflineAssignments(uid);
   listen(ids);
 }
 
@@ -159,10 +166,10 @@ async function pushState() {
 const b64u = (s) => { const p = "=".repeat((4 - (s.length % 4)) % 4), b = atob((s + p).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from(b, (c) => c.charCodeAt(0)); };
 async function enablePush() {
   if (isIOS && !standalone) return iosSteps();
-  if (!pushOK) return notify("err", "This browser can't show notifications", "Use Chrome on Android, or add Guro to the Home Screen on iPhone.", 7000);
+  if (!pushOK) return notify("err", "This browser can't show notifications", "Use Chrome on Android, or add Pandu to the Home Screen on iPhone.", 7000);
   const perm = await Notification.requestPermission();
   if (perm !== "granted") return notify("err", "Notifications are blocked", "Allow notifications for this site in your phone's or browser's settings, then try again.", 8000);
-  const reg = await navigator.serviceWorker.register("/sw.js");
+  const reg = await registerWorker();
   await navigator.serviceWorker.ready;
   const sub = (await reg.pushManager.getSubscription()) || (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u(VAPID_PUBLIC) }));
   const j = sub.toJSON();
@@ -178,10 +185,10 @@ async function disablePush() {
 }
 function iosSteps() {
   openSheet(`<h2>Get notifications on iPhone</h2><p class="small mute">iPhones only allow notifications from apps on the Home Screen. It takes a few seconds:</p>
-    <ol class="steps"><li>Tap the <b>Share</b> button ${svg("share")} at the bottom of Safari.</li><li>Scroll down and tap <b>Add to Home Screen</b>, then <b>Add</b>.</li><li>Open <b>Guro</b> from your Home Screen and sign in.</li><li>Tap <b>Turn on notifications</b> there.</li></ol>
+    <ol class="steps"><li>Tap the <b>Share</b> button ${svg("share")} at the bottom of Safari.</li><li>Scroll down and tap <b>Add to Home Screen</b>, then <b>Add</b>.</li><li>Open <b>Pandu</b> from your Home Screen and sign in.</li><li>Tap <b>Turn on notifications</b> there.</li></ol>
     <button class="btn wide" data-act="closesheet">Got it</button>`);
 }
-const pushCard = () => (St.user && !PUSH.on && !localStorage.getItem("guro-push-later") && (pushOK || isIOS) ? `<div class="pushcard">${svg("bell")}<div><b>Get notified on your phone</b><small>New messages, announcements, work, grades and live classes, even when Guro is closed.</small></div><div class="row nowrap"><button class="btn sm pri" data-act="pushon">Turn on</button><button class="btn sm" data-act="pushlater">Later</button></div></div>` : "");
+const pushCard = () => (St.user && !PUSH.on && !localStorage.getItem("guro-push-later") && (pushOK || isIOS) ? `<div class="pushcard">${svg("bell")}<div><b>Get notified on your phone</b><small>New messages, announcements, work, grades and live classes, even when Pandu is closed.</small></div><div class="row nowrap"><button class="btn sm pri" data-act="pushon">Turn on</button><button class="btn sm" data-act="pushlater">Later</button></div></div>` : "");
 
 /* ---------- screens ---------- */
 function classes() {
@@ -268,14 +275,14 @@ function profile() {
     <div class="row center"><label class="btn sm">${svg("camera")}${p.avatar ? "Change photo" : "Add a photo"}<input type="file" accept="image/*" data-photo="1" hidden></label>${p.avatar ? '<button class="btn sm" data-act="rmphoto">Remove</button>' : ""}</div>
     <p class="small mute">Your teachers and classmates see your photo, so they know it's really you.</p></section>
   ${progressCard()}
-  <section class="card"><h3>Your name</h3><p class="small mute">How your name shows on Guro.</p><div class="row nowrap"><input id="pname" value="${esc(p.display_name || "")}" placeholder="${esc(St.roster[0]?.name || "Your full name")}" maxlength="120"><button class="btn pri" data-act="savename">Save</button></div></section>
+  <section class="card"><h3>Your name</h3><p class="small mute">How your name shows on Pandu.</p><div class="row nowrap"><input id="pname" value="${esc(p.display_name || "")}" placeholder="${esc(St.roster[0]?.name || "Your full name")}" maxlength="120"><button class="btn pri" data-act="savename">Save</button></div></section>
   <section class="card"><h3>Your classes</h3>${St.classes.length || St.pending.length ? `<div class="mini">${St.classes.map((c) => `<a href="#class/${c.id}/grades" style="--c:${esc(c.color)}"><b>${esc(c.code)}</b><span>${esc(c.title)}</span><small>No. ${esc(myRoster(c.id)?.student_no || "")}</small></a>`).join("")}${St.pending.map((x) => `<div style="--c:var(--chalk)"><b>${esc(x.code)}</b><span>${esc(x.title)}</span><small>Waiting for approval</small></div>`).join("")}</div>` : '<p class="small mute">You haven\'t joined a class yet.</p>'}
     <button class="btn sm" data-act="joinform" style="margin-top:12px">+ Join a class</button></section>
   <section class="card"><h3>Settings</h3>
     <div class="setrow"><span>Dark mode</span><button class="switch ${dark ? "on" : ""}" data-act="theme" role="switch" aria-checked="${dark}" aria-label="Dark mode"><i></i></button></div>
-    <div class="setrow"><span>Phone notifications${PUSH.on ? "" : isIOS && !standalone ? '<small class="block mute">Add Guro to your Home Screen first</small>' : ""}</span><button class="switch ${PUSH.on ? "on" : ""}" data-act="${PUSH.on ? "pushoff" : "pushon"}" role="switch" aria-checked="${PUSH.on}" aria-label="Phone notifications"><i></i></button></div>
+    <div class="setrow"><span>Phone notifications${PUSH.on ? "" : isIOS && !standalone ? '<small class="block mute">Add Pandu to your Home Screen first</small>' : ""}</span><button class="switch ${PUSH.on ? "on" : ""}" data-act="${PUSH.on ? "pushoff" : "pushon"}" role="switch" aria-checked="${PUSH.on}" aria-label="Phone notifications"><i></i></button></div>
     <div class="setrow"><span>Password</span><button class="btn sm" data-act="pwform">Change</button></div>
-    <div class="setrow"><span>Guro shows only your own grades and work.</span></div></section>
+    <div class="setrow"><span>Pandu shows only your own grades and work.</span></div></section>
   <button class="btn wide out" data-act="signout">Sign out</button>`;
 }
 
@@ -413,9 +420,10 @@ function paintTabs() {
 }
 function render() {
   if (!St.user) return authScreen();
+  if (St.tab === "offline") return renderOfflineFiles();
   const body = St.room ? room() : { classes, news, profile }[St.tab]();
-  $("app").innerHTML = `<div class="shell"><header class="bar"><a class="brand" href="#classes"><div class="mark">${MARK}</div><b>Guro</b></a><a class="mylink" href="#profile" aria-label="Your profile"><span class="small mute">${esc(myName().split(" ")[0])}</span>${avatar(St.profile?.avatar, myName(), "sm")}</a></header>
-    <main class="content ${St.room ? "inroom" : ""} ${St.room && St.rtab === "chat" ? "chatting" : ""}" id="content">${body}</main></div><nav class="tabbar" id="tabs"></nav>`;
+  $("app").innerHTML = `<div class="shell"><header class="bar"><a class="brand" href="#classes"><div class="mark">${MARK}</div><b>Pandu</b></a><a class="mylink" href="#profile" aria-label="Your profile"><span class="small mute">${esc(myName().split(" ")[0])}</span>${avatar(St.profile?.avatar, myName(), "sm")}</a></header>
+    <main class="content ${St.room ? "inroom" : ""} ${St.room && St.rtab === "chat" ? "chatting" : ""}" id="content">${!St.room && St.tab === "classes" ? '<a class="btn sm" href="#offline">Saved materials</a>' : ""}${body}</main></div><nav class="tabbar" id="tabs"></nav>`;
   paintTabs();
   applySearch();
   if (St.room && St.rtab === "chat") { localStorage.setItem(seenKey(St.room), String(Date.now())); paintTabs(); scrollTo(0, document.body.scrollHeight); }
@@ -424,21 +432,144 @@ function route() {
   const h = location.hash.slice(1).split("/");
   St.reply = null; St.edit = null; closeMenus();
   if (h[0] === "class" && h[1]) { if (St.room !== h[1]) { St.wq = ""; St.wf = "all"; } St.tab = "classes"; St.room = h[1]; St.rtab = ["grades", "work", "materials", "chat"].includes(h[2]) ? h[2] : "grades"; }
-  else { St.room = null; St.tab = ["classes", "news", "profile"].includes(h[0]) ? h[0] : "classes"; }
+  else { St.room = null; St.tab = ["classes", "news", "profile", "offline"].includes(h[0]) ? h[0] : "classes"; }
 }
 addEventListener("hashchange", () => { route(); if (St.user) { render(); if (!(St.room && St.rtab === "chat")) scrollTo(0, 0); } });
 
-// Files open inside Guro: pictures and PDFs show in a viewer; other files download with their real name.
+// Files open inside Pandu: pictures and PDFs show in a viewer; other files download with their real name.
 const VIEW = { url: null };
-async function openFile(bucket, path, name) {
-  const { data, error } = await sb.storage.from(bucket).download(path);
-  if (error) throw error;
+const registerWorker = () => navigator.serviceWorker.register(import.meta.env.DEV ? "/sw.js?dev" : "/sw.js?build=" + __BUILD__);
+const lessonCache = (id) => "guro-saved-materials-" + id;
+const lessonKey = (path) => new URL("/_offline/material/" + encodeURIComponent(path), location.origin);
+const assignmentKey = (user) => "guro-offline-assignments-" + user;
+const workCache = (user) => "guro-queued-work-" + user;
+const queueKey = (id) => new URL("/_offline/work/" + encodeURIComponent(id), location.origin);
+const sameUser = (user) => St.user?.id === user;
+let sendingWork = false;
+
+function saveOfflineAssignments(user) {
+  if (!sameUser(user)) return;
+  const assignments = St.asg.flatMap((a) => {
+    const classroom = St.classes.find((c) => c.id === a.class_id);
+    const roster = myRoster(a.class_id);
+    const submission = St.subs.find((s) => s.assignment_id === a.id && s.roster_id === roster?.id);
+    if (!classroom || !roster || a.deleted) return [];
+    return [{ id: a.id, title: a.title, instructions: a.instructions, due: a.due_at, classCode: classroom.code,
+      classId: a.class_id, rosterId: roster.id, graded: submission?.score != null }];
+  });
+  try { localStorage.setItem(assignmentKey(user), JSON.stringify(assignments)); } catch { /* storage can be full */ }
+}
+
+function offlineAssignments(user) {
+  try { return JSON.parse(localStorage.getItem(assignmentKey(user)) || "[]"); }
+  catch { return []; }
+}
+
+async function sendQueuedWork() {
+  const user = St.user?.id;
+  if (!user || !navigator.onLine || sendingWork || !("caches" in window)) return;
+  sendingWork = true;
+  const send = async () => {
+    if (!sameUser(user)) return;
+    const cache = await caches.open(workCache(user));
+    const keys = await cache.keys();
+    if (!keys.length) return;
+    await loadAll();
+    for (const key of keys) {
+      if (!sameUser(user) || !navigator.onLine) return;
+      const entry = await cache.match(key);
+      if (!entry) continue;
+      const form = await entry.formData();
+      const { id, batch, classId, rosterId, title } = JSON.parse(form.get("assignment"));
+      if (!St.classes.some((c) => c.id === classId) || myRoster(classId)?.id !== rosterId ||
+          !St.asg.some((a) => a.id === id && a.class_id === classId && !a.deleted)) continue;
+      const previous = St.subs.find((s) => s.assignment_id === id && s.roster_id === rosterId);
+      const files = form.getAll("files");
+      const uploads = files.map((file, i) => ({
+        name: file.name, size: file.size,
+        path: `${classId}/${id}/${rosterId}/${batch}-${i}-${file.name.replace(/[^\w.\- ()]+/g, "_")}`,
+      }));
+      const alreadySent = uploads.every((file, i) => previous?.files?.[i]?.path === file.path);
+      if (!alreadySent && previous?.score != null) continue;
+      if (!alreadySent) {
+        for (const [i, file] of files.entries()) {
+          if (!sameUser(user)) return;
+          const { error } = await sb.storage.from("work").upload(uploads[i].path, file, { upsert: false });
+          if (error && ![409, "409", "Duplicate", "ResourceAlreadyExists"].includes(error.statusCode ?? error.status)) throw error;
+        }
+        if (!sameUser(user)) return;
+        const { error } = await sb.from("submissions").upsert({ assignment_id: id, roster_id: rosterId, class_id: classId, files: uploads }, { onConflict: "assignment_id,roster_id" });
+        if (error) throw error;
+      }
+      if ((await cache.match(key))?.headers.get("X-Guro-Batch") === batch) await cache.delete(key);
+      notify("ok", "Work handed in", title);
+    }
+    if (sameUser(user)) { await loadAll(); render(); }
+  };
+  try {
+    if (navigator.locks) await navigator.locks.request(workCache(user), send);
+    else await send();
+  } catch (error) {
+    if (sameUser(user)) notify("err", "Work is still saved on this device", errText(error), 7000);
+  } finally {
+    sendingWork = false;
+  }
+}
+
+async function renderOfflineFiles() {
+  const user = St.user.id;
+  const app = $("app");
+  app.innerHTML = `<div class="shell"><main class="content"><a class="back" href="#classes">All classes</a><h1>Saved materials</h1><div id="saved-materials" class="card">Loading saved files…</div><h2>Assignments</h2><div id="offline-work"></div></main></div>`;
+  const list = $("saved-materials");
+  const work = $("offline-work");
+  try {
+    const cache = await caches.open(workCache(user));
+    const keys = new Set((await cache.keys()).map((key) => key.url));
+    if (!sameUser(user) || !work.isConnected) return;
+    const assignments = offlineAssignments(user);
+    work.innerHTML = assignments.map((a) => {
+      const queued = keys.delete(queueKey(a.id).href);
+      return `<article class="card"><b>${esc(a.title)}</b><div class="small mute">${esc(a.classCode)}${a.due ? " · Due " + fmt(a.due) : ""}</div>${a.instructions ? `<p class="small">${esc(a.instructions)}</p>` : ""}
+        ${queued ? `<p class="small">Saved on this device · Awaiting delivery</p><button class="btn sm" data-act="discard-queued" data-id="${esc(a.id)}">Discard queued work</button>` : a.graded ? "" : `<label class="drop"><input type="file" data-up="${esc(a.id)}" multiple>Attach work<span class="small">Up to ${MAX_FILE_MB} MB per file</span></label>`}</article>`;
+    }).join("") || '<p class="small mute">Assignments from your last sync will appear here.</p>';
+    if (keys.size) work.insertAdjacentHTML("beforeend", '<p class="small mute">Some queued work is for assignments that are no longer available.</p>');
+    if ((await cache.keys()).length) work.insertAdjacentHTML("afterbegin", '<button class="btn sm" data-act="send-queued">Retry sending queued work</button>');
+  } catch {
+    if (work.isConnected) work.textContent = "Offline assignments are unavailable on this device.";
+  }
+  try {
+    const cache = await caches.open(lessonCache(user));
+    const keys = await cache.keys();
+    const files = await Promise.all(keys.map(async (key) => ({
+      path: decodeURIComponent(new URL(key.url).pathname.split("/").pop()),
+      name: decodeURIComponent((await cache.match(key))?.headers.get("X-Guro-Name") || "File"),
+    })));
+    if (St.user?.id !== user || !list.isConnected) return;
+    list.innerHTML = files.map(({ path, name }) => `<div class="row between"><button class="btn" data-act="open-saved" data-path="${esc(path)}" data-name="${esc(name)}">${esc(name)}</button><button class="btn sm" data-act="remove-saved" data-path="${esc(path)}" aria-label="Remove ${esc(name)}">Remove</button></div>`).join("") || "Files you save for offline use will appear here.";
+  } catch {
+    if (list.isConnected) list.textContent = "Saved files are unavailable on this device.";
+  }
+}
+async function openFile(bucket, path, name, saved = false) {
+  const user = St.user?.id;
+  let data;
+  if (saved) {
+    const file = await (await caches.open(lessonCache(user))).match(lessonKey(path));
+    if (!file) throw new Error("This file is no longer saved on this device.");
+    data = await file.blob();
+  } else {
+    const result = await sb.storage.from(bucket).download(path);
+    if (result.error) throw result.error;
+    data = result.data;
+  }
+  if (!user || St.user?.id !== user) return;
   name = name || path.split("/").pop().replace(/^\d+-/, "");
   const ext = (name.split(".").pop() || "").toLowerCase();
   const type = { pdf: "application/pdf", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", txt: "text/plain" }[ext] || data.type || "application/octet-stream";
   if (VIEW.url) URL.revokeObjectURL(VIEW.url);
   VIEW.url = URL.createObjectURL(new Blob([data], { type }));
   VIEW.name = name;
+  VIEW.lesson = bucket === "materials" && !saved ? { user, data, path, name } : null;
   const kb = data.size < 1048576 ? Math.max(1, Math.round(data.size / 1024)) + " KB" : (data.size / 1048576).toFixed(1) + " MB";
   const phone = matchMedia("(max-width: 700px)").matches;
   let body;
@@ -448,6 +579,9 @@ async function openFile(bucket, path, name) {
   else body = `<div class="viewer none">${svg("file")}<p class="small mute">${type === "application/pdf" ? "Open it to read it on this phone, or save it." : "This kind of file opens in its own app (Word, PowerPoint, Excel…). Save it, then open it."}</p></div>`;
   openSheet(`<div class="vhead"><span class="ft" style="background:#646b66">${esc(ext.toUpperCase().slice(0, 4) || "FILE")}</span><div><b>${esc(name)}</b><small class="mute">${kb}</small></div></div>${body}
     <div class="row nowrap">${type === "application/pdf" && phone ? `<a class="btn pri wide" href="${VIEW.url}" target="_blank" rel="noopener">Open</a>` : ""}<a class="btn ${type === "application/pdf" && phone ? "" : "pri"} wide" href="${VIEW.url}" download="${esc(name)}">${svg("download")}Save to this device</a></div>`);
+  if (VIEW.lesson && "caches" in window) {
+    $("sheet")?.querySelector(".sheet").insertAdjacentHTML("beforeend", '<button class="btn wide" data-act="save-offline">Save for offline in Pandu</button>');
+  }
   $("sheet")?.classList.add("wide");
 }
 
@@ -491,7 +625,7 @@ async function saveProfile(patch) {
 /* ---------- sign in ---------- */
 let mode = "up";
 function authScreen() {
-  $("app").innerHTML = `<div class="auth"><div class="board"><div class="mark">${MARK}</div><h1>Guro for students</h1><p>See announcements from your teachers, your own grades and attendance, hand in work and message your teacher.</p></div>
+  $("app").innerHTML = `<div class="auth"><div class="board"><div class="mark">${MARK}</div><h1>Pandu for students</h1><p>See announcements from your teachers, your own grades and attendance, hand in work and message your teacher.</p></div>
   <div class="seg"><button data-mode="up" class="${mode === "up" ? "on" : ""}">Create account</button><button data-mode="in" class="${mode === "in" ? "on" : ""}">Sign in</button></div>
   <form id="authform" novalidate><label>Email<input id="a_email" type="email" autocomplete="email" autocapitalize="off"></label><label>Password<input id="a_pw" type="password" autocomplete="${mode === "up" ? "new-password" : "current-password"}" placeholder="${mode === "up" ? "At least 8 characters" : ""}"></label><div class="err" id="aerr" hidden></div><button class="btn pri wide" id="abtn" type="submit">${mode === "up" ? "Create account" : "Sign in"}</button>${mode === "in" ? '<button class="btn wide" type="button" data-act="forgot">Forgot your password?</button>' : ""}</form>
   <p class="small mute" style="text-align:center">After signing in, you join each class with its code and your student number.</p></div>`;
@@ -511,6 +645,7 @@ function authScreen() {
       if (!r.data.session) return checkEmail(email, false);
       St.user = r.data.user;
       await loadAll(); render();
+      void sendQueuedWork();
       notify("ok", mode === "up" ? "Account created" : "Welcome back!", mode === "up" ? "Now join your class with its code." : "");
     });
   };
@@ -546,8 +681,8 @@ function newPasswordScreen(forTeacher) {
     busy($("pbtn"), "Saving", async () => {
       const { error } = await sb.auth.updateUser({ password: a });
       if (error) return show(/different from the old/i.test(error.message) ? "Choose a password different from your old one." : errText(error));
-      notify("ok", "Password changed", forTeacher ? "Sign in to Guro on your computer with it." : "You're signed in.");
-      if (forTeacher) { await sb.auth.signOut({ scope: "local" }); return messageScreen("Password changed", "Go back to <b>Guro on your computer</b> and sign in with your new password. You can close this page."); }
+      notify("ok", "Password changed", forTeacher ? "Sign in to Pandu on your computer with it." : "You're signed in.");
+      if (forTeacher) { await sb.auth.signOut({ scope: "local" }); return messageScreen("Password changed", "Go back to <b>Pandu on your computer</b> and sign in with your new password. You can close this page."); }
       St.user = (await sb.auth.getUser()).data.user; await loadAll(); render();
     });
   };
@@ -651,7 +786,39 @@ document.addEventListener("click", async (e) => {
     case "pwform": return openSheet(`<h2>Change your password</h2><p class="small mute">Use at least 8 characters.</p><form id="pwchange" class="form" novalidate><label>New password<input id="np1" type="password" autocomplete="new-password"></label><label>Type it again<input id="np2" type="password" autocomplete="new-password"></label><div class="err" id="nperr" hidden></div><button class="btn pri wide" id="npbtn" type="submit">Save new password</button></form>`);
     case "theme": { const dk = !document.documentElement.classList.contains("dark"); document.documentElement.classList.toggle("dark", dk); document.documentElement.classList.toggle("light", !dk); localStorage.setItem("guro-student-theme", dk ? "dark" : "light"); return render(); }
     case "refresh": return busy(t, "Refreshing", async () => { await loadAll(); render(); notify("ok", "Up to date"); });
-    case "signout": await sb.auth.signOut(); St.user = null; location.hash = ""; return render();
+    case "save-offline": {
+      const lesson = VIEW.lesson;
+      if (!lesson || lesson.user !== St.user?.id) return;
+      return busy(t, "Saving", async () => {
+        const cache = await caches.open(lessonCache(lesson.user));
+        await cache.put(lessonKey(lesson.path), new Response(lesson.data, {
+          headers: { "Content-Type": lesson.data.type || "application/octet-stream", "X-Guro-Name": encodeURIComponent(lesson.name) },
+        }));
+        notify("ok", "Saved for offline", "Open it from Saved materials.");
+      });
+    }
+    case "open-saved": return busy(t, "Opening", () => openFile("materials", d.path, d.name, true));
+    case "send-queued": return navigator.onLine ? sendQueuedWork() : notify("info", "Waiting for internet");
+    case "discard-queued": return busy(t, "Removing", async () => {
+      const user = St.user.id;
+      const discard = async () => {
+        await (await caches.open(workCache(user))).delete(queueKey(d.id));
+        if (sameUser(user)) render();
+      };
+      if (navigator.locks) await navigator.locks.request(workCache(user), discard);
+      else if (!sendingWork) await discard();
+    });
+    case "remove-saved": return busy(t, "Removing", async () => {
+      await (await caches.open(lessonCache(St.user.id))).delete(lessonKey(d.path));
+      if (St.user && St.tab === "offline") render();
+    });
+    case "signout": {
+      const user = St.user.id;
+      const { error } = await sb.auth.signOut();
+      if (error) return notify("err", "Couldn't sign out", errText(error));
+      if ("caches" in window) await caches.delete(lessonCache(user)).catch(() => {});
+      St.user = null; location.hash = ""; return render();
+    }
     case "forgot": { const email = $("a_email").value.trim(); if (!email) return notify("err", "Enter your email first"); const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: HERE }); return error ? notify("err", "Couldn't send", errText(error)) : notify("ok", "Check your email", "We sent a link to reset your password."); }
   }
 });
@@ -687,26 +854,37 @@ document.addEventListener("change", async (e) => {
     return;
   }
   if (t.dataset.up) {
-    const a = St.asg.find((x) => x.id === t.dataset.up), r = myRoster(a.class_id);
+    const user = St.user?.id;
+    if (!user) return;
+    const a = offlineAssignments(user).find((x) => x.id === t.dataset.up);
+    if (!a || a.graded) return notify("err", "This assignment is unavailable");
     const files = [...t.files];
+    t.value = "";
+    if (!files.length) return;
     const big = files.find((f) => f.size > MAX_FILE_MB * 1048576);
-    if (big) { t.value = ""; return notify("err", `${big.name} is too big`, `Each file can be up to ${MAX_FILE_MB} MB.`); }
+    if (big) return notify("err", `${big.name} is too big`, `Each file can be up to ${MAX_FILE_MB} MB.`);
     const label = t.closest("label");
-    label.innerHTML = `<span class="spin"></span> Uploading ${files.length} file${files.length > 1 ? "s" : ""}…`;
+    label.innerHTML = '<span class="spin"></span> Saving work…';
     try {
-      const up = [];
-      for (const f0 of files) {
-        const f = await shrinkUpload(f0);
-        const path = `${a.class_id}/${a.id}/${r.id}/${Date.now()}-${f.name.replace(/[^\w.\- ()]+/g, "_")}`;
-        const { error } = await sb.storage.from("work").upload(path, f, { upsert: false });
-        if (error) throw error;
-        up.push({ name: f.name, size: f.size, path });
-      }
-      const { error } = await sb.from("submissions").upsert({ assignment_id: a.id, roster_id: r.id, class_id: a.class_id, files: up }, { onConflict: "assignment_id,roster_id" });
-      if (error) throw error;
-      await loadAll(); render();
-      notify("ok", "Work handed in", `${a.title}. Your teacher will check it.`);
-    } catch (x) { notify("err", "Upload didn't finish", errText(x), 7000); render(); }
+      const batch = crypto.randomUUID();
+      const form = new FormData();
+      form.append("assignment", JSON.stringify({ ...a, batch }));
+      for (const file of files) form.append("files", await shrinkUpload(file));
+      if (!sameUser(user)) return;
+      const store = async () => {
+        const cache = await caches.open(workCache(user));
+        await cache.put(queueKey(a.id), new Response(form, { headers: { "X-Guro-Batch": batch } }));
+      };
+      if (navigator.locks) await navigator.locks.request(workCache(user), store);
+      else await store();
+    } catch (error) {
+      if (sameUser(user)) { notify("err", "Couldn't save your work", errText(error), 7000); render(); }
+      return;
+    }
+    if (!sameUser(user)) return;
+    notify("info", "Work saved on this device", navigator.onLine ? "Sending to your teacher." : "Waiting for internet.");
+    render();
+    void sendQueuedWork();
   }
 });
 document.addEventListener("keydown", (e) => {
@@ -783,7 +961,7 @@ async function checkVersion() {
     if (build && build !== __BUILD__ && !$("newver")) {
       const bar = document.createElement("div");
       bar.id = "newver"; bar.className = "newver";
-      bar.innerHTML = `<span><b>Guro has been updated.</b> Refresh to get the newest version.</span><button class="btn sm chalk" data-act="reload">Refresh</button>`;
+      bar.innerHTML = `<span><b>Pandu has been updated.</b> Refresh to get the newest version.</span><button class="btn sm chalk" data-act="reload">Refresh</button>`;
       document.body.appendChild(bar);
     }
   } catch { /* offline: try again later */ }
@@ -796,7 +974,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) chec
   const th = localStorage.getItem("guro-student-theme");
   if (th) document.documentElement.classList.add(th);
   const kind = LANDING.hash.get("type"), forTeacher = LANDING.q.get("for") === "teacher";
-  const keepHash = /^#(classes|news|profile|class\/)/.test(location.hash) ? location.hash : "";
+  const keepHash = /^#(classes|news|profile|offline|class\/)/.test(location.hash) ? location.hash : "";
   const { data } = await sb.auth.getSession();
   if (location.search || (location.hash && !keepHash)) history.replaceState(null, "", HERE + keepHash);
   route();
@@ -806,18 +984,21 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) chec
   if (forTeacher && St.user) {
     // A teacher confirming their email: they use the desktop app, not this site.
     await sb.auth.signOut({ scope: "local" }); St.user = null;
-    return messageScreen("Email confirmed", "Your Guro teacher account is ready. Go back to <b>Guro on your computer</b> and sign in. You can close this page.");
+    return messageScreen("Email confirmed", "Your Pandu teacher account is ready. Go back to <b>Pandu on your computer</b> and sign in. You can close this page.");
   }
-  if (pushOK) { try { await navigator.serviceWorker.register("/sw.js"); await pushState(); } catch { /* notifications just stay off */ } }
-  if (St.user) { try { await loadAll(); } catch (e) { notify("err", "Couldn't load your classes", errText(e), 7000); } }
+  if ("serviceWorker" in navigator) { try { await registerWorker(); if (pushOK) await pushState(); } catch { /* browser features may be unavailable */ } }
+  if (St.user && navigator.onLine) { try { await loadAll(); } catch (e) { notify("err", "Couldn't load your classes", errText(e), 7000); } }
+  if (St.user && !navigator.onLine) { St.room = null; St.tab = "offline"; }
   render();
+  void sendQueuedWork();
   if (kind === "signup" && St.user) notify("ok", "Email confirmed", "Your account is ready. Now join your class with its code.", 6000);
   if (St.user) { const soon = dueSoon().sort((a, b) => a.due - b.due); if (soon[0]) setTimeout(() => notify("info", `${soon[0].a.title} is due ${relDue(soon[0].due)}`, `${soon[0].c.code}${soon.length > 1 ? ` · and ${soon.length - 1} more due soon` : ""}`, 7000), 900); }
   sb.auth.onAuthStateChange((ev) => { if (ev === "SIGNED_OUT") { St.user = null; render(); } if (ev === "PASSWORD_RECOVERY") newPasswordScreen(false); });
-  // Refresh when the student comes back, at most once a minute. Live chat disconnects while Guro is in the
+  // Refresh when the student comes back, at most once a minute. Live chat disconnects while Pandu is in the
   // background, so idle phones don't hold a connection open.
   const back = () => { if (!St.user || $("sheet")) return; if (!St.channel && St.classes.length) listen(St.classes.map((c) => c.id)); if (Date.now() - (St.loadedAt || 0) > 60000) loadAll().then(render).catch(() => {}); };
   addEventListener("focus", back);
+  addEventListener("online", () => { void sendQueuedWork(); back(); });
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) return back();
     clearTimeout(St.idleT);

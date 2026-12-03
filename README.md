@@ -1,13 +1,19 @@
-# Guro
+# Pandu
 
 **A teacher's class records, attendance, schedule, lessons and student app in one place.**
 
-Guro has two parts:
+Pandu has two parts:
 
 - **The teacher app** (Windows desktop): class records that compute grades the school's way, attendance, schedule and tasks, syllabus, materials and a question bank, reports, announcements, assignments and messages. It works offline; everything is stored on the teacher's computer and synced when online.
 - **The student website** (phone-friendly, on Vercel): students join each class with its code and their student number, read announcements, download materials, see **only their own** published grades and attendance, hand in work and chat with the teacher.
 
-Teachers get a 30-day free trial, then ₱499 a month. The administrator manages subscriptions on `/admin`.
+Teachers get a 30-day free trial, then ₱299 a month. The administrator manages subscriptions on `/admin`.
+
+### Polar billing
+
+Create a fixed recurring monthly product named Pandu Teacher Pro in Polar at ₱299. Pandu runs the trial itself. Set `POLAR_TEACHER_PRODUCT_ID`, `POLAR_ACCESS_TOKEN`, `POLAR_WEBHOOK_SECRET`, and `SUPABASE_SERVICE_ROLE_KEY` in Vercel. The Polar token needs checkout write, customer read, and customer session write access. Point a raw Polar webhook for `customer.state_changed` at `/api/polar-webhook` and apply `supabase/schema.sql` before enabling checkout.
+
+For a sandbox deployment, set `POLAR_ENV=sandbox` and `POLAR_SUPABASE_URL` to a separate test project. Configure the test app to use that project's public settings and the sandbox Vercel site. Keep secrets in Vercel. Check a sandbox checkout, webhook delivery, renewal, and cancellation before enabling live payments.
 
 ## Download
 

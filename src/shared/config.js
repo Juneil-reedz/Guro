@@ -3,7 +3,7 @@
 export const SUPABASE_URL = "https://nnncvycvyrjpxeszspvg.supabase.co";
 export const SUPABASE_KEY = "sb_publishable_tuSftoYI2VpyNawC5vMaFQ_PJRH4qzL";
 export const STUDENT_SITE = "https://guro-virid.vercel.app/";
-export const PRICE_MONTHLY = 499;
+export const PRICE_MONTHLY = 299;
 export const TRIAL_DAYS = 30;
 export const FEEDBACK_EMAIL = "areedzgonzales@gmail.com";
 export const MAX_FILE_MB = 10;

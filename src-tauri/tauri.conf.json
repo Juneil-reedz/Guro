@@ -14,7 +14,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Guro",
+        "title": "Pandu",
         "width": 1400,
         "height": 900,
         "minWidth": 900,
@@ -25,7 +25,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost https://api.web3forms.com https://nnncvycvyrjpxeszspvg.supabase.co wss://nnncvycvyrjpxeszspvg.supabase.co"
+      "csp": "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost https://api.web3forms.com https://guro-virid.vercel.app https://nnncvycvyrjpxeszspvg.supabase.co wss://nnncvycvyrjpxeszspvg.supabase.co"
     }
   },
   "bundle": {
@@ -35,7 +35,7 @@
     "copyright": "© Fatima Reedzqha Asaad",
     "category": "Education",
     "shortDescription": "A teacher's class records, attendance, lessons and student app",
-    "longDescription": "Guro keeps a teacher's class records, attendance, schedule, lessons and materials on their computer, works offline, and shares announcements, grades and assignments with students through the Guro student app.",
+    "longDescription": "Pandu keeps a teacher's class records, attendance, schedule, lessons and materials on their computer, works offline, and shares announcements, grades and assignments with students through the Pandu student app.",
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
     "windows": {
       "nsis": { "installMode": "currentUser", "displayLanguageSelector": false },

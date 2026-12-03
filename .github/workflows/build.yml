@@ -3,7 +3,7 @@ name: Build and release
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, codex/pandu-build]
     paths-ignore: ["**.md", "docs/**", "web/**", "supabase/**", "vercel.json"]
 
 permissions:
@@ -14,7 +14,7 @@ permissions:
 #   WEB3FORMS_KEY              also emails each feedback and payment request to the administrator
 # The build still works without them: installed copies then don't update themselves, and feedback only appears on /admin.
 env:
-  HAS_SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+  HAS_SIGNING_KEY: ${{ github.ref == 'refs/heads/main' && secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
 
 jobs:
   windows:
@@ -40,8 +40,8 @@ jobs:
       - name: Build the Windows installers
         run: npm run tauri build -- --bundles nsis,msi
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ github.ref == 'refs/heads/main' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.ref == 'refs/heads/main' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
           VITE_WEB3FORMS_KEY: ${{ secrets.WEB3FORMS_KEY }}
       - uses: actions/upload-artifact@v4
         with:
@@ -55,6 +55,7 @@ jobs:
   # Every build of main refreshes the release for the current version. Raising "version" in
   # tauri.conf.json (and Cargo.toml, package.json) starts a new release, and installed copies are offered the update.
   release:
+    if: github.ref == 'refs/heads/main'
     needs: [windows]
     runs-on: ubuntu-latest
     steps:

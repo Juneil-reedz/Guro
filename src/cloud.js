@@ -1,5 +1,5 @@
 // The teacher's account, subscription and sync with the cloud (Supabase).
-// Guro works offline; this runs whenever the computer is online.
+// Pandu works offline; this runs whenever the computer is online.
 
 import { createClient } from "@supabase/supabase-js";
 import { SUPABASE_URL, SUPABASE_KEY, STUDENT_SITE } from "./shared/config.js";
@@ -34,7 +34,24 @@ export function daysLeft(acc = kv("account")) {
 }
 
 function toAccount(row, email) {
-  return { userId: row.id, email: row.email || email, name: row.name, school: row.school, plan: row.plan, trialEnds: row.trial_ends, paidUntil: row.paid_until, checkedAt: new Date().toISOString() };
+  const paidUntil = [row.paid_until, row.polar_paid_until].filter(Boolean).sort((a, b) => Date.parse(b) - Date.parse(a))[0] || null;
+  const plan = row.plan !== "free" && Date.parse(row.polar_paid_until) > Date.now() ? "paid" : row.plan;
+  return { userId: row.id, email: row.email || email, name: row.name, school: row.school, plan, trialEnds: row.trial_ends, paidUntil, polarCustomer: Boolean(row.polar_customer_id), checkedAt: new Date().toISOString() };
+}
+
+export async function polarBilling(manage = false) {
+  const { data, error } = await sb.auth.getSession();
+  if (error || !data.session) throw new Error("Sign in to Pandu again to open billing.");
+  const endpoint = new URL("/api/polar-checkout", STUDENT_SITE);
+  if (manage) endpoint.searchParams.set("action", "manage");
+  const response = await fetch(endpoint, { method: "POST", headers: { Authorization: "Bearer " + data.session.access_token } });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || "Couldn't open online billing.");
+  const url = new URL(result.url);
+  if (url.protocol !== "https:" || !(url.hostname === "polar.sh" || url.hostname.endsWith(".polar.sh"))) {
+    throw new Error("Polar returned an unexpected billing address.");
+  }
+  return url.href;
 }
 
 async function claimComputer(userId) {
@@ -42,7 +59,7 @@ async function claimComputer(userId) {
   const hasData = (D.docs.classes || []).length > 0;
   if (owner && owner !== userId && hasData) {
     await sb.auth.signOut();
-    throw new Error("This computer's Guro records belong to another teacher account. Sign in with that account.");
+    throw new Error("This computer's Pandu records belong to another teacher account. Sign in with that account.");
   }
   await kvSet("owner", userId);
 }
@@ -131,8 +148,8 @@ async function emailFeedback(kind, body, app, email) {
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({
         access_key: WEB3FORMS_KEY,
-        subject: kind === "Payment" ? `Guro payment from ${who}` : `Guro ${String(kind).toLowerCase()} from ${who}`,
-        from_name: "Guro",
+        subject: kind === "Payment" ? `Pandu payment from ${who}` : `Pandu ${String(kind).toLowerCase()} from ${who}`,
+        from_name: "Pandu",
         email,
         replyto: email,
         Kind: kind,

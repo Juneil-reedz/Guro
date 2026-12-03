@@ -38,11 +38,15 @@ create table if not exists public.teachers (
   last_seen timestamptz
 );
 
+alter table public.teachers add column if not exists polar_customer_id text;
+alter table public.teachers add column if not exists polar_paid_until timestamptz;
+alter table public.teachers add column if not exists polar_state_at timestamptz;
+
 create or replace function public.teacher_active(t uuid) returns boolean
 language sql stable security definer set search_path = public as $$
   select exists (
     select 1 from public.teachers x where x.id = t
-      and (x.plan = 'free' or x.trial_ends > now() or coalesce(x.paid_until, '-infinity') > now())
+      and (x.plan = 'free' or x.trial_ends > now() or greatest(x.paid_until, x.polar_paid_until) > now())
   );
 $$;
 
@@ -402,7 +406,9 @@ language plpgsql stable security definer set search_path = public as $$
 begin
   if not public.is_admin() then raise exception 'Only the administrator can see this.'; end if;
   return query
-    select t.id, t.email, t.name, t.school, t.plan, t.trial_ends, t.paid_until, public.teacher_active(t.id),
+    select t.id, t.email, t.name, t.school,
+      case when t.plan <> 'free' and t.polar_paid_until > now() then 'paid' else t.plan end,
+      t.trial_ends, greatest(t.paid_until, t.polar_paid_until), public.teacher_active(t.id),
       (select count(*) from public.classes c where c.teacher_id = t.id and not c.archived),
       (select count(*) from public.roster r join public.classes c on c.id = r.class_id where c.teacher_id = t.id and r.student_user is not null),
       t.created_at, t.last_seen, t.note

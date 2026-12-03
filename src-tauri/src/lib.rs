@@ -11,7 +11,7 @@ mod desktop {
 
     #[tauri::command]
     fn api(state: State<'_, App>, cmd: String, args: Option<Value>) -> Result<Value, String> {
-        let mut s = state.0.lock().map_err(|_| "Guro is busy. Try again.".to_string())?;
+        let mut s = state.0.lock().map_err(|_| "Pandu is busy. Try again.".to_string())?;
         dispatch(&mut s, &cmd, &args.unwrap_or(Value::Null))
     }
 
@@ -51,7 +51,7 @@ mod desktop {
             })
             .invoke_handler(tauri::generate_handler![api, open_path])
             .run(tauri::generate_context!())
-            .expect("error while running Guro");
+            .expect("error while running Pandu");
     }
 }
 

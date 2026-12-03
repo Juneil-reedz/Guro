@@ -8,5 +8,5 @@
 ## App
 
 - The developer shown in the app and installer is Fatima Reedzqha Asaad. Don't mention GitHub or other projects on screen.
-- Pricing: 30-day free trial, then ₱499/month (`src/shared/config.js`). The administrator email is areedzgonzales@gmail.com (`supabase/schema.sql`, table `admins`).
+- Pricing: 30-day free trial, then ₱299/month (`src/shared/config.js`). The administrator email is areedzgonzales@gmail.com (`supabase/schema.sql`, table `admins`).
 - Any change to `supabase/schema.sql` must keep `supabase/test/policies.sql` passing, and the owner must re-run the schema in the Supabase SQL Editor.

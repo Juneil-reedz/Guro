@@ -1,0 +1,63 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { createClient } from "@supabase/supabase-js";
+import { SUPABASE_URL } from "../src/shared/config.js";
+
+export const config = { api: { bodyParser: false } };
+
+export function validSignature(body, headers, secret, now = Date.now()) {
+  const id = headers["webhook-id"];
+  const timestamp = headers["webhook-timestamp"];
+  const signatures = headers["webhook-signature"];
+  if (typeof id !== "string" || typeof timestamp !== "string" || typeof signatures !== "string" ||
+      !/^\d+$/.test(timestamp) || Math.abs(now / 1000 - Number(timestamp)) > 300) return false;
+  const expected = createHmac("sha256", secret).update(`${id}.${timestamp}.`).update(body).digest();
+  return signatures.split(" ").some((signature) => {
+    if (!signature.startsWith("v1,")) return false;
+    const actual = Buffer.from(signature.slice(3), "base64");
+    return actual.length === expected.length && timingSafeEqual(actual, expected);
+  });
+}
+
+export function paidThrough(subscriptions, product) {
+  const dates = subscriptions.filter((s) => s.product_id === product && s.status === "active")
+    .map((s) => Date.parse(s.current_period_end)).filter(Number.isFinite);
+  return dates.length ? new Date(Math.max(...dates)).toISOString() : null;
+}
+
+export default async function handler(req, res) {
+  if (req.method !== "POST") return res.status(405).end();
+  const { POLAR_WEBHOOK_SECRET: secret, POLAR_TEACHER_PRODUCT_ID: product, SUPABASE_SERVICE_ROLE_KEY: key } = process.env;
+  const database = process.env.POLAR_SUPABASE_URL || SUPABASE_URL;
+  if (!secret || !product || !key || (process.env.POLAR_ENV === "sandbox" && new URL(database).origin === new URL(SUPABASE_URL).origin)) {
+    return res.status(503).end();
+  }
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    const bytes = Buffer.from(chunk);
+    size += bytes.length;
+    if (size > 1_048_576) return res.status(413).end();
+    chunks.push(bytes);
+  }
+  const body = Buffer.concat(chunks);
+  if (!validSignature(body, req.headers, secret)) return res.status(401).end();
+  let event;
+  try { event = JSON.parse(body.toString("utf8")); }
+  catch { return res.status(400).end(); }
+  if (event.type !== "customer.state_changed") return res.status(204).end();
+  const user = event.data?.external_id;
+  if (typeof user !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(user)) return res.status(204).end();
+  const timestamp = Date.parse(event.timestamp);
+  if (!Number.isFinite(timestamp) || !Array.isArray(event.data.active_subscriptions)) return res.status(400).end();
+  const observed = new Date(timestamp).toISOString();
+  const sb = createClient(database, key, { auth: { persistSession: false, autoRefreshToken: false } });
+  const { error } = await sb.from("teachers").update({
+    polar_customer_id: event.data.id, polar_paid_until: paidThrough(event.data.active_subscriptions, product),
+    polar_state_at: observed,
+  }).eq("id", user).or(`polar_state_at.is.null,polar_state_at.lt.${observed}`);
+  if (error) {
+    console.error("Polar customer state:", error.message);
+    return res.status(500).end();
+  }
+  return res.status(204).end();
+}

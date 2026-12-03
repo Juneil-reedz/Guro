@@ -10,7 +10,18 @@ export default defineConfig({
   root: "web",
   publicDir: "public",
   define: { __BUILD__: JSON.stringify(BUILD) },
-  plugins: [{ name: "version-file", generateBundle() { this.emitFile({ type: "asset", fileName: "version.json", source: JSON.stringify({ build: BUILD }) }); } }],
+  plugins: [{
+    name: "guro-build-files",
+    generateBundle(_options, bundle) {
+      this.emitFile({ type: "asset", fileName: "version.json", source: JSON.stringify({ build: BUILD }) });
+      const assets = Object.keys(bundle).filter((name) => name.startsWith("assets/"));
+      this.emitFile({
+        type: "asset",
+        fileName: "offline-assets.json",
+        source: JSON.stringify({ build: BUILD, paths: ["/", "/icon.png", "/manifest.webmanifest", ...assets.map((name) => "/" + name)] }),
+      });
+    },
+  }],
   build: {
     outDir: resolve("dist-web"),
     emptyOutDir: true,
