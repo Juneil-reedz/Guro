@@ -419,7 +419,10 @@ export function account(info) {
    <div class="card"><h2>Backups</h2><p>A copy of your records is saved on this computer every day (the newest 30 are kept).</p><div class="list" style="margin-top:12px" id="backuplist">${(info.backups || []).slice(0, 6).map((b) => `<div class="row between" style="padding:10px 0"><span class="small">${esc(b.name)} <span class="mute">${bytes(b.size)}</span></span><button class="btn sm" data-act="restore" data-name="${esc(b.name)}">Restore</button></div>`).join("") || '<p class="mute small">No backups yet.</p>'}</div><div class="row" style="margin-top:12px"><button class="btn sm pri" data-act="backup">Back up now</button><button class="btn sm" data-act="openfolder" data-which="backups">${icon("folder")} Open folder</button></div></div>
    <div class="card"><h2>About Pandu</h2><p>Version ${esc(info.version || "")}. Your class records stay on this computer and work without internet. ${LOCAL_EDITION ? "" : "Only what you share reaches the student app."}</p>
     <div class="kv" style="display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px 18px;margin-top:14px"><span class="mute">Developer</span><b>Fatima Reedzqha Asaad</b><span class="mute">Data folder</span><b style="overflow-wrap:anywhere;font-weight:500" class="small">${esc(info.dataFolder || "")}</b></div>
-    ${LOCAL_EDITION ? "" : `    <div class="row" style="margin-top:16px"><button class="btn sm" data-act="checkupdate">Check for updates</button><button class="btn sm chalk" data-act="feedback">Send feedback</button></div>`}</div>
+    <div class="row" style="margin-top:16px">${LOCAL_EDITION
+      ? '<button class="btn sm" data-act="store-updates">Microsoft Store updates</button><button class="btn sm chalk" data-act="email-feedback">Send feedback</button>'
+      : '<button class="btn sm" data-act="checkupdate">Check for updates</button><button class="btn sm chalk" data-act="feedback">Send feedback</button>'}</div>
+    ${LOCAL_EDITION ? '<p class="small mute">The Store updates Store installations. Feedback opens a draft in your email app.</p>' : ""}</div>
   </div></div>`;
 }
 

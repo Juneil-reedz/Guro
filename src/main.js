@@ -149,6 +149,8 @@ async function action(act, t, d, e) {
   const c = cur();
   switch (act) {
     case "get-paid": return openUrl("https://github.com/Juneil-reedz/Guro/releases/latest");
+    case "store-updates": return busy(t, "Opening Microsoft Store", () => openUrl("ms-windows-store://downloadsandupdates"));
+    case "email-feedback": return busy(t, "Opening email", () => openUrl(`mailto:${FEEDBACK_EMAIL}?subject=${encodeURIComponent("Pandu Free feedback")}`));
     case "subscribe":
     case "manage-billing": return busy(t, "Opening Polar", async () => openUrl(await polarBilling(act === "manage-billing")));
     case "close": return closeM();
