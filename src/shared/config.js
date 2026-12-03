@@ -1,8 +1,18 @@
 // Public settings shared by the teacher app and the student website.
 // The publishable key is meant to be public: what each person can see is decided by the database rules (supabase/schema.sql).
-export const SUPABASE_URL = "https://nnncvycvyrjpxeszspvg.supabase.co";
-export const SUPABASE_KEY = "sb_publishable_tuSftoYI2VpyNawC5vMaFQ_PJRH4qzL";
-export const STUDENT_SITE = "https://guro-virid.vercel.app/";
+export const LIVE_SUPABASE_URL = "https://nnncvycvyrjpxeszspvg.supabase.co";
+const liveSupabaseKey = "sb_publishable_tuSftoYI2VpyNawC5vMaFQ_PJRH4qzL";
+const liveStudentSite = "https://guro-virid.vercel.app/";
+const env = import.meta.env;
+const sandbox = env?.VITE_PANDU_SANDBOX === "1";
+if (sandbox && (!env.VITE_PANDU_SUPABASE_URL || !env.VITE_PANDU_SUPABASE_KEY || !env.VITE_PANDU_SITE ||
+    new URL(env.VITE_PANDU_SUPABASE_URL).origin === new URL(LIVE_SUPABASE_URL).origin ||
+    new URL(env.VITE_PANDU_SITE).origin === new URL(liveStudentSite).origin)) {
+  throw new Error("Pandu Sandbox requires its own Supabase project and web deployment.");
+}
+export const SUPABASE_URL = sandbox ? env.VITE_PANDU_SUPABASE_URL : LIVE_SUPABASE_URL;
+export const SUPABASE_KEY = sandbox ? env.VITE_PANDU_SUPABASE_KEY : liveSupabaseKey;
+export const STUDENT_SITE = sandbox ? env.VITE_PANDU_SITE : liveStudentSite;
 export const PRICE_MONTHLY = 299;
 export const TRIAL_DAYS = 30;
 export const FEEDBACK_EMAIL = "areedzgonzales@gmail.com";

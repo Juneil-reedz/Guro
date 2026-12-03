@@ -1,5 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
-import { PRICE_MONTHLY, STUDENT_SITE, SUPABASE_URL } from "../src/shared/config.js";
+import { PRICE_MONTHLY, STUDENT_SITE, LIVE_SUPABASE_URL } from "../src/shared/config.js";
 
 export default async function handler(req, res) {
   res.setHeader("Access-Control-Allow-Origin", "*");
@@ -13,9 +13,12 @@ export default async function handler(req, res) {
   const bearer = req.headers.authorization?.match(/^Bearer (\S+)$/i)?.[1];
   if (!bearer) return res.status(401).json({ error: "Sign in to Pandu first." });
   const sandbox = process.env.POLAR_ENV === "sandbox";
-  const database = process.env.POLAR_SUPABASE_URL || SUPABASE_URL;
-  if (sandbox && new URL(database).origin === new URL(SUPABASE_URL).origin) {
-    return res.status(503).json({ error: "Sandbox billing requires a separate Supabase project." });
+  const database = process.env.POLAR_SUPABASE_URL || LIVE_SUPABASE_URL;
+  const site = sandbox ? process.env.VITE_PANDU_SITE : STUDENT_SITE;
+  if (sandbox && (!process.env.POLAR_SUPABASE_URL || !site ||
+      new URL(database).origin === new URL(LIVE_SUPABASE_URL).origin ||
+      new URL(site).origin === new URL(STUDENT_SITE).origin)) {
+    return res.status(503).json({ error: "Sandbox billing requires its own Supabase project and web deployment." });
   }
   const api = sandbox ? "https://sandbox-api.polar.sh" : "https://api.polar.sh";
   const sb = createClient(database, key, { auth: { persistSession: false, autoRefreshToken: false } });
@@ -40,10 +43,10 @@ export default async function handler(req, res) {
     if (!manage && Date.parse(teacher.paid_until) > Date.now()) {
       return res.status(409).json({ error: "Your current manually paid period is still active. You can subscribe when it ends." });
     }
-    const body = manage ? { external_customer_id: user.id, return_url: STUDENT_SITE } : {
+    const body = manage ? { external_customer_id: user.id, return_url: site } : {
       products: [product], external_customer_id: user.id, customer_email: user.email,
       currency: "php", allow_trial: false, allow_discount_codes: false,
-      success_url: new URL("/api/polar-return", STUDENT_SITE).href,
+      success_url: new URL("/api/polar-return", site).href,
     };
     const response = await fetch(api + (manage ? "/v1/customer-sessions/" : "/v1/checkouts/"), {
       method: "POST", headers, body: JSON.stringify(body),

@@ -27,7 +27,8 @@ self.addEventListener("fetch", (e) => {
   const asset = url.pathname.startsWith("/assets/") || ["/icon.png", "/manifest.webmanifest"].includes(url.pathname);
   if (!root && !asset) return;
   e.respondWith((async () => {
-    if (asset) return await caches.match(e.request) || fetch(e.request);
+    // The same static file can be requested with different Origin headers during install and reload.
+    if (asset) return await caches.match(e.request, { ignoreVary: true }) || fetch(e.request);
     try { return await fetch(e.request); }
     catch (error) {
       for (const key of (await caches.keys()).reverse()) {

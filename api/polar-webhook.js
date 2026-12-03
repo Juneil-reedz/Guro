@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
-import { SUPABASE_URL } from "../src/shared/config.js";
+import { LIVE_SUPABASE_URL } from "../src/shared/config.js";
 
 export const config = { api: { bodyParser: false } };
 
@@ -10,11 +10,20 @@ export function validSignature(body, headers, secret, now = Date.now()) {
   const signatures = headers["webhook-signature"];
   if (typeof id !== "string" || typeof timestamp !== "string" || typeof signatures !== "string" ||
       !/^\d+$/.test(timestamp) || Math.abs(now / 1000 - Number(timestamp)) > 300) return false;
-  const expected = createHmac("sha256", secret).update(`${id}.${timestamp}.`).update(body).digest();
+  const keys = [Buffer.from(secret, "utf8")];
+  const encodedKey = secret.startsWith("whsec_") ? secret.slice("whsec_".length) : secret;
+  try {
+    const decodedKey = Buffer.from(atob(encodedKey), "latin1");
+    if (decodedKey.length && !decodedKey.equals(keys[0])) keys.push(decodedKey);
+  } catch {
+    // Polar's legacy secrets may contain characters outside the base64 alphabet.
+  }
+  const expected = keys.map((key) => createHmac("sha256", key)
+    .update(`${id}.${timestamp}.`).update(body).digest());
   return signatures.split(" ").some((signature) => {
     if (!signature.startsWith("v1,")) return false;
     const actual = Buffer.from(signature.slice(3), "base64");
-    return actual.length === expected.length && timingSafeEqual(actual, expected);
+    return expected.some((digest) => actual.length === digest.length && timingSafeEqual(actual, digest));
   });
 }
 
@@ -30,9 +39,9 @@ export default async function handler(req, res) {
     POLAR_ENV, POLAR_SUPABASE_URL, POLAR_WEBHOOK_VERIFY_ONLY, VERCEL_ENV } = process.env;
   const verifyOnly = POLAR_WEBHOOK_VERIFY_ONLY === "1";
   if (verifyOnly && (POLAR_ENV !== "sandbox" || VERCEL_ENV !== "preview")) return res.status(503).end();
-  const database = POLAR_SUPABASE_URL || SUPABASE_URL;
+  const database = POLAR_SUPABASE_URL || LIVE_SUPABASE_URL;
   if (!secret || (!verifyOnly && (!product || !key ||
-      (POLAR_ENV === "sandbox" && new URL(database).origin === new URL(SUPABASE_URL).origin)))) return res.status(503).end();
+      (POLAR_ENV === "sandbox" && (!POLAR_SUPABASE_URL || new URL(database).origin === new URL(LIVE_SUPABASE_URL).origin))))) return res.status(503).end();
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
@@ -61,7 +70,7 @@ export default async function handler(req, res) {
   const { error } = await sb.from("teachers").update({
     polar_customer_id: event.data.id, polar_paid_until: paidThrough(event.data.active_subscriptions, product),
     polar_state_at: observed,
-  }).eq("id", user).or(`polar_state_at.is.null,polar_state_at.lt.${observed}`);
+  }).eq("id", user).neq("plan", "free").or(`polar_state_at.is.null,polar_state_at.lt.${observed}`);
   if (error) {
     console.error("Polar customer state:", error.message);
     return res.status(500).end();
