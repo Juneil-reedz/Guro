@@ -141,7 +141,7 @@ const CLOUD_ACTIONS = new Set([
   "startmeet", "golive", "openlive", "copylive", "endlive", "pub", "unpub",
   "tmsgmenu", "treply", "tedit", "tdel", "tfwd", "tfwdto", "tchatmenu", "msgstudent", "send",
   "copyinvite", "openwork", "downloadall", "sharefile", "sendpay", "askpay", "copysite", "opensite",
-  "checkupdate", "update", "install", "feedback", "sendfeedback", "tpwform", "tpwsave",
+  "checkupdate", "update", "install", "tpwform", "tpwsave",
 ]);
 
 async function action(act, t, d, e) {
@@ -150,7 +150,6 @@ async function action(act, t, d, e) {
   switch (act) {
     case "get-paid": return openUrl("https://github.com/Juneil-reedz/Guro/releases/latest");
     case "store-updates": return busy(t, "Opening Microsoft Store", () => openUrl("ms-windows-store://downloadsandupdates"));
-    case "email-feedback": return busy(t, "Opening email", () => openUrl(`mailto:${FEEDBACK_EMAIL}?subject=${encodeURIComponent("Pandu Free feedback")}`));
     case "subscribe":
     case "manage-billing": return busy(t, "Opening Polar", async () => openUrl(await polarBilling(act === "manage-billing")));
     case "close": return closeM();
@@ -505,7 +504,20 @@ async function action(act, t, d, e) {
     case "update": return showUpdate();
     case "install": return installUpdate(t);
     case "feedback": return feedbackForm();
-    case "sendfeedback": return busy(t, "Sending", async () => { const m = $("fbmsg").value.trim(); if (!m) return flag("fbmsg", "Write your message first"); try { await sendFeedback(FB.kind, m, `Pandu ${INFO.version}`); closeM(); notify("ok", "Feedback sent. Thank you!", "The developer reads every message."); } catch { await openUrl(`https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(FEEDBACK_EMAIL)}&su=${encodeURIComponent("Pandu feedback: " + FB.kind)}&body=${encodeURIComponent(m)}`); closeM(); notify("info", "Your message is ready in Gmail", "You seem to be offline from Pandu's service, so a Gmail window opened instead. Press Send there."); } });
+    case "sendfeedback": return busy(t, "Sending", async () => {
+      const message = $("fbmsg").value.trim();
+      if (!message) return flag("fbmsg", "Write your message first");
+      try {
+        await sendFeedback(FB.kind, message, `Pandu${LOCAL_EDITION ? " Free" : ""} ${INFO.version}`);
+        closeM();
+        notify("ok", "Feedback sent. Thank you!", "The developer reads every message.");
+      } catch (error) {
+        if (LOCAL_EDITION) return notify("err", "Couldn't send feedback", errText(error));
+        await openUrl(`https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(FEEDBACK_EMAIL)}&su=${encodeURIComponent("Pandu feedback: " + FB.kind)}&body=${encodeURIComponent(message)}`);
+        closeM();
+        notify("info", "Your message is ready in Gmail", "You seem to be offline from Pandu's service, so a Gmail window opened instead. Press Send there.");
+      }
+    });
   }
 }
 

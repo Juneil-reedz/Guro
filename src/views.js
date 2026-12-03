@@ -420,9 +420,9 @@ export function account(info) {
    <div class="card"><h2>About Pandu</h2><p>Version ${esc(info.version || "")}. Your class records stay on this computer and work without internet. ${LOCAL_EDITION ? "" : "Only what you share reaches the student app."}</p>
     <div class="kv" style="display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px 18px;margin-top:14px"><span class="mute">Developer</span><b>Fatima Reedzqha Asaad</b><span class="mute">Data folder</span><b style="overflow-wrap:anywhere;font-weight:500" class="small">${esc(info.dataFolder || "")}</b></div>
     <div class="row" style="margin-top:16px">${LOCAL_EDITION
-      ? '<button class="btn sm" data-act="store-updates">Microsoft Store updates</button><button class="btn sm chalk" data-act="email-feedback">Send feedback</button>'
+      ? '<button class="btn sm" data-act="store-updates">Microsoft Store updates</button><button class="btn sm chalk" data-act="feedback">Send feedback</button>'
       : '<button class="btn sm" data-act="checkupdate">Check for updates</button><button class="btn sm chalk" data-act="feedback">Send feedback</button>'}</div>
-    ${LOCAL_EDITION ? '<p class="small mute">The Store updates Store installations. Feedback opens a draft in your email app.</p>' : ""}</div>
+    ${LOCAL_EDITION ? '<p class="small mute">The Store updates Store installations. Sending feedback requires internet.</p>' : ""}</div>
   </div></div>`;
 }
 

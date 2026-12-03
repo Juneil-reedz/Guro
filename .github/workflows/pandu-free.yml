@@ -33,6 +33,8 @@ jobs:
           workspaces: src-tauri
       - run: npm ci
       - run: npm run free:desktop
+        env:
+          VITE_WEB3FORMS_KEY: ${{ secrets.WEB3FORMS_KEY }}
       - name: Package Pandu Free as MSIX
         shell: pwsh
         env:
