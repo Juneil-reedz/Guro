@@ -22,6 +22,7 @@ const add = (test, keys) => {
   for (const k of keys) platforms[k] = entry;
 };
 add((f) => f.endsWith("-setup.exe"), ["windows-x86_64-nsis", "windows-x86_64"]);
+add((f) => f.endsWith(".msi"), ["windows-x86_64-msi"]);
 add((f) => f.endsWith(".AppImage"), ["linux-x86_64-appimage", "linux-x86_64"]);
 add((f) => f.endsWith(".deb"), ["linux-x86_64-deb"]);
 add((f) => f.endsWith(".rpm"), ["linux-x86_64-rpm"]);

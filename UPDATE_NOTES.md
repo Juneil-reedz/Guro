@@ -1,2 +1,3 @@
-- Faster syncing: Guro now downloads only student photos that changed
-- Smoother swiping to reply in Messages
+- Guro is now Pandu.
+- Students can save lesson files for offline use and queue submissions until they reconnect.
+- The teacher plan is ₱299 per month after a 30-day free trial.
