@@ -324,11 +324,13 @@ a.av{text-decoration:none}
 
 /* teacher profile, progress and inbox */
 .av img{width:100%;height:100%;object-fit:cover;border-radius:inherit;display:block}
-#av{overflow:hidden}
+#av{display:none;overflow:hidden}
+@media(max-width:640px){#av{display:grid}}
 .pcard .pav{position:relative;flex:none}
 .av.xl{width:96px;height:96px;font-size:32px;box-shadow:0 10px 30px -14px #1d242188}
-.camera{position:absolute;right:-2px;bottom:0;width:34px;height:34px;border-radius:50%;background:var(--pri);color:#fff;display:grid;place-items:center;cursor:pointer;border:3px solid var(--card)}
-.camera svg,.btn svg{width:17px;height:17px}.camera input{display:none}
+.btn svg{width:17px;height:17px}
+.profile-photo-input{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.profile-photo:focus-within{outline:2px solid var(--chalk);outline-offset:2px}
 .setrow{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-top:1px solid var(--line);margin-top:12px}
 .setrow+.setrow{margin-top:0}
 .switch{width:50px;height:30px;border-radius:15px;border:0;background:var(--line);position:relative;cursor:pointer;flex:none}

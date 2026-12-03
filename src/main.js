@@ -198,7 +198,7 @@ async function action(act, t, d, e) {
       if (d.again) { ["n_no", "n_last", "n_first"].forEach((i) => ($(i).value = "")); $("n_no").focus(); await render(true); return; }
       closeM(); return render(true);
     }
-    case "importstu": return openM(`<div class="row between"><h2>Paste a class list</h2><button class="btn sm" data-act="close">Close</button></div><p class="mute">One student per line: <b>student no., last name, first name</b>. You can copy the three columns straight from Excel.</p><textarea id="imp" style="min-height:220px;font-family:ui-monospace,monospace;font-size:14px" placeholder="2026-01234, Santos, Aira&#10;2026-01235, Reyes, Mark"></textarea><div class="row"><button class="btn pri" data-act="doimport" data-id="${d.id}">Add students</button><button class="btn" data-act="close">Cancel</button></div>`);
+    case "importstu": return openM(`<h2>Paste a class list</h2><p class="mute">One student per line: <b>student no., last name, first name</b>. You can copy the three columns straight from Excel.</p><textarea id="imp" style="min-height:220px;font-family:ui-monospace,monospace;font-size:14px" placeholder="2026-01234, Santos, Aira&#10;2026-01235, Reyes, Mark"></textarea><div class="row"><button class="btn pri" data-act="doimport" data-id="${d.id}">Add students</button><button class="btn" data-act="close">Cancel</button></div>`);
     case "doimport": {
       const have = new Set(ofClass("students", d.id).map((s) => s.no.toUpperCase()));
       const add = [], bad = [];
@@ -608,7 +608,7 @@ addEventListener("hashchange", () => { if (!route().startsWith("class-")) { S.cl
 /* ================= feedback ================= */
 const FB = { kind: "Idea" };
 function feedbackForm() {
-  openM(`<div class="row between"><h2>Send feedback</h2><button class="btn sm" data-act="close">Close</button></div><p class="mute">Ideas, problems or praise. Every message is read by the developer.</p>
+  openM(`<h2>Send feedback</h2><p class="mute">Ideas, problems or praise. Every message is read by the developer.</p>
   <div class="seg">${["Idea", "Problem", "Praise", "Other"].map((k) => `<button data-k="${k}" class="${k === FB.kind ? "on" : ""}">${k}</button>`).join("")}</div>
   <label>Message<textarea id="fbmsg" placeholder="Tell us what you think."></textarea></label><p class="note">Your email is attached so the developer can reply. No student records are sent.</p>
   <div class="row"><button class="btn pri" data-act="sendfeedback">Send feedback</button><button class="btn" data-act="close">Cancel</button></div>`, true);
@@ -674,7 +674,7 @@ async function setMyPhoto(photo) {
   syncNow().then(() => paintTop());
 }
 document.addEventListener("change", async (e) => {
-  if (e.target.id !== "tphoto" && e.target.id !== "tphoto2") return;
+  if (e.target.id !== "tphoto") return;
   const f = e.target.files[0]; e.target.value = "";
   if (!f) return;
   try { notify("info", "Saving your photo…"); await setMyPhoto(await shrinkPhoto(f)); notify("ok", "Photo saved", LOCAL_EDITION ? "Saved on this computer." : "Your students see it on class cards, announcements and chat."); }
