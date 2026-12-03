@@ -148,6 +148,7 @@ async function action(act, t, d, e) {
   if (LOCAL_EDITION && CLOUD_ACTIONS.has(act)) return;
   const c = cur();
   switch (act) {
+    case "get-paid": return openUrl("https://github.com/Juneil-reedz/Guro/releases/latest");
     case "subscribe":
     case "manage-billing": return busy(t, "Opening Polar", async () => openUrl(await polarBilling(act === "manage-billing")));
     case "close": return closeM();

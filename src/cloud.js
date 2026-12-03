@@ -37,7 +37,7 @@ export function daysLeft(acc = kv("account")) {
 function toAccount(row, email) {
   const paidUntil = [row.paid_until, row.polar_paid_until].filter(Boolean).sort((a, b) => Date.parse(b) - Date.parse(a))[0] || null;
   const plan = row.plan !== "free" && Date.parse(row.polar_paid_until) > Date.now() ? "paid" : row.plan;
-  return { userId: row.id, email: row.email || email, name: row.name, school: row.school, plan, trialEnds: row.trial_ends, paidUntil, polarCustomer: Boolean(row.polar_customer_id), checkedAt: new Date().toISOString() };
+  return { userId: row.id, email: row.email || email, name: row.name, school: row.school, plan, trialEnds: row.trial_ends, paidUntil, polarPaidUntil: row.polar_paid_until || null, checkedAt: new Date().toISOString() };
 }
 
 export async function polarBilling(manage = false) {
