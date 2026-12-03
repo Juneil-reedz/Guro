@@ -70,6 +70,10 @@ html.dark .board{border-color:#4a3a22}
 .kpi.warn .n{color:var(--red)}.kpi.warn .ic{background:var(--redbg);color:var(--red)}
 .classcard{display:grid;gap:14px;cursor:pointer;text-decoration:none;color:inherit;border-top:6px solid var(--c)}
 .classcard:hover{transform:translateY(-3px)}
+.local-class-card{cursor:default}
+.local-class-card:hover{transform:none}
+.class-summary{display:grid;gap:14px;color:inherit;text-decoration:none}
+.local-class-card>.btn{justify-self:end}
 .classcard .code{font-weight:700;font-size:13.5px;color:var(--c)}
 html.dark .classcard .code{filter:brightness(1.4)}
 .classcard h3{font-size:19px}

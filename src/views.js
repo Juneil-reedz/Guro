@@ -96,8 +96,11 @@ export function classList() {
     const sc = scoresOf(c.id), att = attOf(c.id), st = students(c.id);
     const ps = st.map((s) => termPct(c, "Midterm", sc[s.id])).filter((p) => p !== null);
     const risk = st.filter((s) => atRisk(c, "Midterm", sc[s.id], attendanceOf(att, s.id))).length;
-    return `<a class="card classcard" href="#class-${c.id}" style="--c:${c.color}"><div><div class="code">${esc(c.code)} · ${esc(c.section)}</div><h3>${esc(c.title)}</h3><div class="small mute" style="margin-top:4px">${sched(c)}${c.room ? " · " + esc(c.room) : ""}</div></div>
-    <div class="minis"><div><b>${st.length}</b><span>Students</span></div><div><b>${ps.length ? (ps.reduce((a, b) => a + b, 0) / ps.length).toFixed(1) + "%" : "—"}</b><span>Class average</span></div><div><b style="color:${risk ? "var(--red)" : "inherit"}">${risk}</b><span>At risk</span></div></div></a>`;
+    const summary = `<div><div class="code">${esc(c.code)} · ${esc(c.section)}</div><h3>${esc(c.title)}</h3><div class="small mute" style="margin-top:4px">${sched(c)}${c.room ? " · " + esc(c.room) : ""}</div></div>
+    <div class="minis"><div><b>${st.length}</b><span>Students</span></div><div><b>${ps.length ? (ps.reduce((a, b) => a + b, 0) / ps.length).toFixed(1) + "%" : "—"}</b><span>Class average</span></div><div><b style="color:${risk ? "var(--red)" : "inherit"}">${risk}</b><span>At risk</span></div></div>`;
+    return LOCAL_EDITION
+      ? `<article class="card classcard local-class-card" style="--c:${c.color}"><a class="class-summary" href="#class-${c.id}">${summary}</a><button class="btn sm" data-act="archiveclass" data-id="${c.id}" aria-label="Remove ${esc(c.code)} · ${esc(c.section)}">Remove</button></article>`
+      : `<a class="card classcard" href="#class-${c.id}" style="--c:${c.color}">${summary}</a>`;
   }).join("")}</div>` : empty("No classes yet", "Add each class you teach this semester: the subject, section and schedule.", `<button class="btn pri" data-act="newclass">+ Add a class</button>`))
   + (archived.length ? `<div class="card"><h2>Archived classes</h2><div class="list" style="margin-top:8px">${archived.map((c) => `<div class="row between" style="padding:12px 0"><span>${esc(c.code)} · ${esc(c.section)} · ${esc(c.title)} <span class="mute small">${esc(c.termLabel || "")}</span></span><button class="btn sm" data-act="unarchive" data-id="${c.id}">Bring back</button></div>`).join("")}</div></div>` : "");
 }
@@ -111,7 +114,7 @@ export function classForm(c) {
   <div class="form"><label>Starts<input type="time" id="k_start" value="${x.start}"></label><label>Ends<input type="time" id="k_end" value="${x.end}"></label><label>Room<input id="k_room" value="${esc(x.room)}" placeholder="e.g. R-304"></label></div>
   <label>Semester<input id="k_term" value="${esc(x.termLabel)}"></label>
   <div><div class="note" style="margin-bottom:8px">Colour</div><div class="swatches">${COLORS.map((col) => `<label style="background:${col}"><input type="radio" name="kcol" value="${col}" ${col === x.color ? "checked" : ""}></label>`).join("")}</div></div>
-  <div class="row"><button class="btn pri" data-act="saveclass" data-id="${c?.id || ""}">${c ? "Save changes" : "Add class"}</button>${c ? `<button class="btn" data-act="archiveclass" data-id="${c.id}">Archive class</button>` : ""}<button class="btn" data-act="close">Cancel</button></div>`;
+  <div class="row"><button class="btn pri" data-act="saveclass" data-id="${c?.id || ""}">${c ? "Save changes" : "Add class"}</button>${c && !LOCAL_EDITION ? `<button class="btn" data-act="archiveclass" data-id="${c.id}">Archive class</button>` : ""}<button class="btn" data-act="close">Cancel</button></div>`;
 }
 
 /* ---------- a class ---------- */

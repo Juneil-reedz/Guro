@@ -183,7 +183,19 @@ async function action(act, t, d, e) {
       else await render(true);
       return notify("ok", old ? "Class updated" : "Class added", old ? `${code} · ${x.section}` : "Next, add your students.");
     }
-    case "archiveclass": return confirmBox("Archive this class?", LOCAL_EDITION ? "You can bring it back from My classes." : "It disappears from your lists and the student app, but nothing is deleted. You can bring it back from My classes.", "Archive", async () => { const x = byId("classes", d.id); await save("classes", { ...x, archived: true }); location.hash = "classes"; afterChange(); notify("ok", "Class archived", `${x.code} · ${x.section}`); });
+    case "archiveclass": {
+      const x = byId("classes", d.id);
+      if (!x || x.archived) return;
+      return confirmBox(LOCAL_EDITION ? `Remove ${x.code} · ${x.section}?` : "Archive this class?",
+        LOCAL_EDITION ? "The class and its records will move to Archived classes. Choose Bring back to restore it." : "It disappears from your lists and the student app, but nothing is deleted. You can bring it back from My classes.",
+        LOCAL_EDITION ? "Remove class" : "Archive", async () => {
+          await save("classes", { ...x, archived: true });
+          if (route() === "classes") await render(true);
+          else location.hash = "classes";
+          afterChange();
+          notify("ok", "Class archived", `${x.code} · ${x.section}`);
+        });
+    }
     case "unarchive": { const x = byId("classes", d.id); await save("classes", { ...x, archived: false }); afterChange(); await render(true); return notify("ok", "Class brought back", x.code); }
 
     /* ---------- students ---------- */
