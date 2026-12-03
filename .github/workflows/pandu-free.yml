@@ -1,0 +1,49 @@
+name: Build Pandu Free
+
+on:
+  push:
+    branches: [codex/pandu-free]
+  workflow_dispatch:
+    inputs:
+      store_name:
+        description: Partner Center Package/Identity/Name
+        type: string
+      store_publisher:
+        description: Partner Center Package/Identity/Publisher
+        type: string
+      publisher_display_name:
+        description: Publisher display name from Partner Center
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - run: npm run free:desktop
+      - name: Package Pandu Free as MSIX
+        shell: pwsh
+        env:
+          PANDU_PACKAGE_NAME: ${{ inputs.store_name }}
+          PANDU_PACKAGE_PUBLISHER: ${{ inputs.store_publisher }}
+          PANDU_PUBLISHER_DISPLAY_NAME: ${{ inputs.publisher_display_name }}
+        run: ./scripts/package-free.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pandu-free-windows
+          if-no-files-found: error
+          path: |
+            src-tauri/target/release/pandu-free.exe
+            dist-free/*.msix

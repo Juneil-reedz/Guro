@@ -1,3 +1,5 @@
+import { LOCAL_EDITION } from "./edition.js";
+
 // The teacher's data, kept in memory for instant screens and saved on this computer (Rust + SQLite).
 // Collections that also live in the cloud are saved with a "dirty" mark until the next sync.
 
@@ -30,7 +32,7 @@ export async function openUrl(url) {
 }
 
 /** Collections mirrored to the cloud (their changes are queued for sync). */
-export const SYNCED = new Set(["classes", "students", "posts", "assignments", "submissions", "messages"]);
+export const SYNCED = new Set(LOCAL_EDITION ? [] : ["classes", "students", "posts", "assignments", "submissions", "messages"]);
 
 export const D = { docs: {}, kv: {} };
 export const all = (coll) => D.docs[coll] || [];

@@ -9,6 +9,14 @@ Pandu has two parts:
 
 Teachers get a 30-day free trial, then ₱299 a month. The administrator manages subscriptions on `/admin`.
 
+### Pandu Free for Windows
+
+Pandu Free uses the same Pandu sign-in. An internet connection is required to create an account or sign in. On that Windows account, Pandu Free remembers the signed-in teacher so they can reopen the app offline. Signing out requires signing in online again.
+
+The Free edition keeps its own local class records, files, profile, and backups. It includes gradebooks, attendance, class notes, assignments, lessons, tasks, and reports. The paid desktop edition connects to the student website and uses a separate data folder. Signing in to both editions does not copy records between them.
+
+`npm run free:build` builds the Free frontend. On Windows, `npm run free:desktop` builds the separate executable. The **Build Pandu Free** workflow produces that executable and a preview MSIX. To build the Store submission package, dispatch the workflow with the package name, publisher identity, and publisher display name from Partner Center.
+
 ### Polar billing
 
 Create a fixed recurring monthly product named Pandu Teacher Pro in Polar at ₱299. Pandu runs the trial itself. Set `POLAR_TEACHER_PRODUCT_ID`, `POLAR_ACCESS_TOKEN`, `POLAR_WEBHOOK_SECRET`, and `SUPABASE_SERVICE_ROLE_KEY` in Vercel. The Polar token needs checkout write, customer read, and customer session write access. Point a raw Polar webhook for `customer.state_changed` at `/api/polar-webhook` and apply `supabase/schema.sql` before enabling checkout.

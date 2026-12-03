@@ -1,0 +1,35 @@
+{
+  "productName": "Pandu Free",
+  "mainBinaryName": "pandu-free",
+  "identifier": "app.pandu.free",
+  "build": {
+    "frontendDist": "../dist-free",
+    "devUrl": "http://localhost:5176",
+    "beforeDevCommand": "npm run free:dev",
+    "beforeBuildCommand": "npm run free:build"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Pandu Free",
+        "width": 1400,
+        "height": 900,
+        "minWidth": 900,
+        "minHeight": 620,
+        "center": true,
+        "maximized": true,
+        "backgroundColor": "#1e3d36"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost https://nnncvycvyrjpxeszspvg.supabase.co"
+    }
+  },
+  "bundle": {
+    "active": false,
+    "createUpdaterArtifacts": false,
+    "shortDescription": "Private, offline classroom records for teachers",
+    "longDescription": "Pandu Free stores classroom records, materials, and backups on the teacher's Windows computer."
+  }
+}

@@ -6,8 +6,9 @@ import { SUPABASE_URL, SUPABASE_KEY, STUDENT_SITE } from "./shared/config.js";
 import { call, D, all, byId, save, saveMany, kv, kvSet } from "./db.js";
 import { snapshot, attendanceOf } from "./grades.js";
 import { days1, hm } from "./ui.js";
+import { LOCAL_EDITION } from "./edition.js";
 
-export const sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true, storageKey: "guro-teacher-auth" } });
+export const sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: !LOCAL_EDITION, autoRefreshToken: !LOCAL_EDITION, storageKey: LOCAL_EDITION ? "pandu-free-auth" : "guro-teacher-auth" } });
 
 export const SYNC = { state: "idle", last: null, error: "", pending: 0, listeners: new Set() };
 const emit = () => SYNC.listeners.forEach((f) => f(SYNC));
@@ -57,7 +58,7 @@ export async function polarBilling(manage = false) {
 async function claimComputer(userId) {
   const owner = kv("owner");
   const hasData = (D.docs.classes || []).length > 0;
-  if (owner && owner !== userId && hasData) {
+  if (owner && owner !== userId && (LOCAL_EDITION || hasData)) {
     await sb.auth.signOut();
     throw new Error("This computer's Pandu records belong to another teacher account. Sign in with that account.");
   }
@@ -74,12 +75,21 @@ const authError = (e) => {
   return e;
 };
 
+async function localAccount(user, email, profile = kv("localProfile") || {}) {
+  await kvSet("localProfile", profile);
+  await kvSet("account", { userId: user.id, email: user.email || email, name: "", school: "", ...profile, plan: "free" });
+  return kv("account");
+}
+
 export async function signUp({ email, password, name, school }) {
-  const { data, error } = await sb.auth.signUp({ email, password, options: { data: { name, school }, emailRedirectTo: TEACHER_LINK } });
+  const options = { emailRedirectTo: TEACHER_LINK };
+  if (!LOCAL_EDITION) options.data = { name, school };
+  const { data, error } = await sb.auth.signUp({ email, password, options });
   if (error) throw authError(error);
   // Email confirmation is on: the account exists but can't be used until the link is opened.
   if (!data.session) return { pending: true, email };
   await claimComputer(data.user.id);
+  if (LOCAL_EDITION) return localAccount(data.user, email, { name, school });
   const { data: row, error: e2 } = await sb.rpc("ensure_teacher", { p_name: name, p_school: school });
   if (e2) throw e2;
   await kvSet("account", toAccount(row, email));
@@ -90,6 +100,7 @@ export async function signIn({ email, password }) {
   const { data, error } = await sb.auth.signInWithPassword({ email, password });
   if (error) throw authError(error);
   await claimComputer(data.user.id);
+  if (LOCAL_EDITION) return localAccount(data.user, email);
   const meta = data.user.user_metadata || {};
   const { data: row, error: e2 } = await sb.rpc("ensure_teacher", { p_name: kv("account")?.name || meta.name || "", p_school: kv("account")?.school || meta.school || "" });
   if (e2) throw e2;
@@ -122,6 +133,10 @@ export async function refreshAccount() {
 }
 
 export async function updateProfile(name, school) {
+  if (LOCAL_EDITION) {
+    const account = kv("account");
+    return localAccount({ id: account.userId, email: account.email }, account.email, { ...kv("localProfile"), name, school });
+  }
   const { data, error } = await sb.rpc("ensure_teacher", { p_name: name, p_school: school });
   if (error) throw error;
   await kvSet("account", { ...kv("account"), ...toAccount(data) });
@@ -323,6 +338,7 @@ async function pull() {
 
 let running = null;
 export function syncNow() {
+  if (LOCAL_EDITION) return Promise.resolve(null);
   if (running) return running;
   running = (async () => {
     SYNC.state = "syncing"; SYNC.error = ""; emit();

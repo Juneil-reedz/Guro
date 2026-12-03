@@ -6,6 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "free:dev": "vite --mode free",
+    "free:build": "vite build --mode free",
+    "free:desktop": "tauri build --config src-tauri/tauri.free.conf.json --no-bundle",
     "web:dev": "vite --config vite.web.config.js",
     "web:build": "vite build --config vite.web.config.js",
     "bridge": "PORT=8788 cargo run --manifest-path src-tauri/Cargo.toml --no-default-features --features devbridge --bin devbridge -- .devdata",
