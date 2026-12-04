@@ -189,7 +189,7 @@ begin
   if auth.uid() is null then raise exception 'Please sign in first.'; end if;
   select * into c from public.classes where upper(replace(join_code, '-', '')) = upper(replace(trim(p_code), '-', '')) and not archived;
   if not found then raise exception 'That class code was not found. Check it with your teacher.'; end if;
-  if not public.teacher_active(c.teacher_id) then raise exception 'This class is temporarily unavailable.'; end if;
+  if not public.teacher_active(c.teacher_id) then raise exception 'This class is paused right now. Ask your teacher when it reopens.'; end if;
   select * into r from public.roster where class_id = c.id and upper(trim(student_no)) = upper(trim(p_student_no)) and not removed;
   if not found then raise exception 'Your student number is not on this class list yet. Ask your teacher to add you.'; end if;
   if r.student_user is not null and r.student_user <> auth.uid() then
@@ -207,6 +207,17 @@ language sql stable security definer set search_path = public as $$
   where r.student_user = auth.uid() and not r.approved and not r.removed and not c.archived
     and public.teacher_active(c.teacher_id)
   order by r.joined_at;
+$$;
+
+-- Classes the student is in (or waiting for) whose teacher's E-Pandu access isn't active right now.
+-- The student site shows them as paused instead of letting them disappear. No class content is returned.
+create or replace function public.my_paused_classes() returns table (class_id uuid, code text, title text, section text, teacher_name text, student_no text, approved boolean)
+language sql stable security definer set search_path = public as $$
+  select c.id, c.code, c.title, c.section, c.teacher_name, r.student_no, r.approved
+  from public.roster r join public.classes c on c.id = r.class_id
+  where r.student_user = auth.uid() and not r.removed and not c.archived
+    and not public.teacher_active(c.teacher_id)
+  order by c.code;
 $$;
 
 -- ---------- published grades ----------
@@ -661,5 +672,5 @@ do $$ begin
   end if;
 end $$;
 
-grant execute on function public.ensure_teacher(text, text), public.join_class(text, text), public.my_pending(), public.teacher_student_photos(timestamptz), public.class_photos(uuid), public.save_push_sub(text, text, text), public.admin_teachers(),
+grant execute on function public.ensure_teacher(text, text), public.join_class(text, text), public.my_pending(), public.my_paused_classes(), public.teacher_student_photos(timestamptz), public.class_photos(uuid), public.save_push_sub(text, text, text), public.admin_teachers(),
   public.admin_set_plan(uuid, text, int, text), public.admin_set_complimentary(uuid, boolean, text), public.teacher_active(uuid), public.is_admin() to authenticated;

@@ -1,4 +1,4 @@
-// The Pandu student website: a portal of class cards. Each class opens a room with the student's own
+// The E-Pandu student website: a portal of class cards. Each class opens a room with the student's own
 // grades, work to hand in, and chat with the teacher. Also announcements from all classes and a profile.
 import "@fontsource/lexend/400.css";
 import "@fontsource/lexend/600.css";
@@ -59,7 +59,7 @@ async function busy(btn, label, fn) {
 
 /* ---------- state ---------- */
 // Screens: #classes, #news, #profile, and #class/<id>/<grades|work|chat> for one class's room.
-const St = { user: null, tab: "classes", room: null, rtab: "grades", chat: "teacher", feed: "all", dl: "up", q: "", wq: "", wf: "all", photos: {}, reply: null, edit: null, roster: [], pending: [], classes: [], posts: [], asg: [], subs: [], grades: [], msgs: [], profile: null, channel: null };
+const St = { user: null, tab: "classes", room: null, rtab: "grades", chat: "teacher", feed: "all", dl: "up", q: "", wq: "", wf: "all", photos: {}, reply: null, edit: null, roster: [], pending: [], paused: [], classes: [], posts: [], asg: [], subs: [], grades: [], msgs: [], profile: null, channel: null };
 const myRoster = (cid) => St.roster.find((r) => r.class_id === cid);
 const clsOf = (id) => St.classes.find((c) => c.id === id);
 const seenKey = (cid) => `guro-seen-${St.user.id}-${cid}`;
@@ -89,15 +89,18 @@ async function loadOlder(cid) {
 async function loadAll() {
   St.loadedAt = Date.now();
   const uid = St.user.id;
-  const [ro, pend, prof] = await Promise.all([
+  const [ro, pend, prof, paused] = await Promise.all([
     sb.from("roster").select("*").eq("student_user", uid).eq("removed", false),
     sb.rpc("my_pending"),
     sb.from("profiles").select("*").eq("id", uid).maybeSingle(),
+    sb.rpc("my_paused_classes"),
   ]);
   if (St.user?.id !== uid) return;
   if (ro.error) throw ro.error;
   // Classes the teacher hasn't approved yet show as "waiting" with no content.
   St.pending = pend.data || [];
+  // Classes whose teacher's E-Pandu access is paused stay listed, without content, so they don't just vanish.
+  St.paused = paused.data || [];
   St.profile = prof.data || null;
   St.roster = (ro.data || []).filter((r) => r.approved);
   const ids = St.roster.map((r) => r.class_id);
@@ -166,7 +169,7 @@ async function pushState() {
 const b64u = (s) => { const p = "=".repeat((4 - (s.length % 4)) % 4), b = atob((s + p).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from(b, (c) => c.charCodeAt(0)); };
 async function enablePush() {
   if (isIOS && !standalone) return iosSteps();
-  if (!pushOK) return notify("err", "This browser can't show notifications", "Use Chrome on Android, or add Pandu to the Home Screen on iPhone.", 7000);
+  if (!pushOK) return notify("err", "This browser can't show notifications", "Use Chrome on Android, or add E-Pandu to the Home Screen on iPhone.", 7000);
   const perm = await Notification.requestPermission();
   if (perm !== "granted") return notify("err", "Notifications are blocked", "Allow notifications for this site in your phone's or browser's settings, then try again.", 8000);
   const reg = await registerWorker();
@@ -185,25 +188,26 @@ async function disablePush() {
 }
 function iosSteps() {
   openSheet(`<h2>Get notifications on iPhone</h2><p class="small mute">iPhones only allow notifications from apps on the Home Screen. It takes a few seconds:</p>
-    <ol class="steps"><li>Tap the <b>Share</b> button ${svg("share")} at the bottom of Safari.</li><li>Scroll down and tap <b>Add to Home Screen</b>, then <b>Add</b>.</li><li>Open <b>Pandu</b> from your Home Screen and sign in.</li><li>Tap <b>Turn on notifications</b> there.</li></ol>
+    <ol class="steps"><li>Tap the <b>Share</b> button ${svg("share")} at the bottom of Safari.</li><li>Scroll down and tap <b>Add to Home Screen</b>, then <b>Add</b>.</li><li>Open <b>E-Pandu</b> from your Home Screen and sign in.</li><li>Tap <b>Turn on notifications</b> there.</li></ol>
     <button class="btn wide" data-act="closesheet">Got it</button>`);
 }
-const pushCard = () => (St.user && !PUSH.on && !localStorage.getItem("guro-push-later") && (pushOK || isIOS) ? `<div class="pushcard">${svg("bell")}<div><b>Get notified on your phone</b><small>New messages, announcements, work, grades and live classes, even when Pandu is closed.</small></div><div class="row nowrap"><button class="btn sm pri" data-act="pushon">Turn on</button><button class="btn sm" data-act="pushlater">Later</button></div></div>` : "");
+const pushCard = () => (St.user && !PUSH.on && !localStorage.getItem("guro-push-later") && (pushOK || isIOS) ? `<div class="pushcard">${svg("bell")}<div><b>Get notified on your phone</b><small>New messages, announcements, work, grades and live classes, even when E-Pandu is closed.</small></div><div class="row nowrap"><button class="btn sm pri" data-act="pushon">Turn on</button><button class="btn sm" data-act="pushlater">Later</button></div></div>` : "");
 
 /* ---------- screens ---------- */
 function classes() {
   const due = dueList(), unread = St.classes.reduce((n, c) => n + unreadOf(c.id), 0);
   const first = myName().split(" ")[0];
-  const nothing = !St.classes.length && !St.pending.length;
-  return `<section class="welcome"><div><div class="hi">Hi, ${esc(first)}!</div><h1>${nothing ? "Let's join your first class" : `You have ${St.classes.length} class${St.classes.length === 1 ? "" : "es"}`}</h1>
+  const nothing = !St.classes.length && !St.pending.length && !St.paused.length;
+  const listed = St.classes.length + St.paused.length;
+  return `<section class="welcome"><div><div class="hi">Hi, ${esc(first)}!</div><h1>${nothing ? "Let's join your first class" : `You have ${listed} class${listed === 1 ? "" : "es"}`}</h1>
     <p>${nothing ? "Ask your teacher for the class code, then enter it with your student number." : due.length ? `Next to hand in: <b>${esc(due[0].title)}</b>${due[0].due_at ? `, due ${fmt(due[0].due_at, { weekday: "short", month: "short", day: "numeric" })}` : ""}` : "You're all caught up. Nice work!"}</p></div>
     ${nothing ? "" : `<div class="stats"><a href="#classes" class="stat"><b>${due.length}</b><span>to hand in</span></a><a href="#news" class="stat"><b>${St.posts.length}</b><span>new posts</span></a><span class="stat ${unread ? "hot" : ""}"><b>${unread}</b><span>new messages</span></span></div>`}</section>
   ${St.classes.filter(isLive).map((c) => liveBanner(c, true)).join("")}
   ${pushCard()}
   ${(() => { const soon = dueSoon().sort((a, b) => a.due - b.due); return soon.length ? `<a class="duesoon" href="#news">${svg("clock")}<span><b>Due soon:</b> ${soon.slice(0, 2).map((x) => `${esc(x.a.title)} (${esc(x.c.code)}, ${relDue(x.due)})`).join(" · ")}${soon.length > 2 ? ` and ${soon.length - 2} more` : ""}</span></a>` : ""; })()}
   ${nothing ? joinCard() : `<div class="sechead"><h2>My classes</h2><button class="btn sm" data-act="refresh">${svg("refresh")}Refresh</button></div>
-  ${St.classes.length + St.pending.length > 1 ? searchBox("csearch", St.q, "Search classes or teachers") : ""}
-  <div class="cgrid">${St.classes.map(classCard).join("")}${St.pending.map(pendingCard).join("")}<button class="ccard add" data-act="joinform"><span class="plus">+</span><b>Join a class</b><span class="small mute">Use the code from your teacher</span></button></div><p class="card empty nomatch" id="cnone" hidden>No class matches your search.</p>`}`;
+  ${St.classes.length + St.pending.length + St.paused.length > 1 ? searchBox("csearch", St.q, "Search classes or teachers") : ""}
+  <div class="cgrid">${St.classes.map(classCard).join("")}${St.paused.map(pausedCard).join("")}${St.pending.map(pendingCard).join("")}<button class="ccard add" data-act="joinform"><span class="plus">+</span><b>Join a class</b><span class="small mute">Use the code from your teacher</span></button></div><p class="card empty nomatch" id="cnone" hidden>No class matches your search.</p>`}`;
 }
 function classCard(c) {
   const g = latestGrade(c.id), d = g?.data, fail = d && d.pct !== null && d.pct < d.pass;
@@ -217,6 +221,11 @@ function classCard(c) {
 function pendingCard(p) {
   return `<div class="ccard wait" data-s="${esc([p.code, p.title, p.section, p.teacher_name].join(" ").toLowerCase())}"><div class="cban"><div><span class="ccode">${esc(p.code)}</span><span class="csec">${esc(p.section)}</span></div><span class="pill warn">Waiting</span></div>
     <div class="cbody"><h3>${esc(p.title)}</h3><p class="small mute">${esc(p.teacher_name || "Your teacher")} needs to approve you first. Student no. ${esc(p.student_no)}.</p></div>
+    <div class="cfoot"><button class="btn sm" data-act="refresh">Check again</button></div></div>`;
+}
+function pausedCard(p) {
+  return `<div class="ccard wait paused" data-s="${esc([p.code, p.title, p.section, p.teacher_name].join(" ").toLowerCase())}"><div class="cban"><div><span class="ccode">${esc(p.code)}</span><span class="csec">${esc(p.section)}</span></div><span class="pill">Paused</span></div>
+    <div class="cbody"><h3>${esc(p.title)}</h3><p class="small mute">${esc(p.teacher_name || "Your teacher")} has paused this class on E-Pandu for now. Your grades and work are kept and come back when it reopens.</p></div>
     <div class="cfoot"><button class="btn sm" data-act="refresh">Check again</button></div></div>`;
 }
 function joinCard() {
@@ -275,14 +284,14 @@ function profile() {
     <div class="row center"><label class="btn sm">${svg("camera")}${p.avatar ? "Change photo" : "Add a photo"}<input type="file" accept="image/*" data-photo="1" hidden></label>${p.avatar ? '<button class="btn sm" data-act="rmphoto">Remove</button>' : ""}</div>
     <p class="small mute">Your teachers and classmates see your photo, so they know it's really you.</p></section>
   ${progressCard()}
-  <section class="card"><h3>Your name</h3><p class="small mute">How your name shows on Pandu.</p><div class="row nowrap"><input id="pname" value="${esc(p.display_name || "")}" placeholder="${esc(St.roster[0]?.name || "Your full name")}" maxlength="120"><button class="btn pri" data-act="savename">Save</button></div></section>
-  <section class="card"><h3>Your classes</h3>${St.classes.length || St.pending.length ? `<div class="mini">${St.classes.map((c) => `<a href="#class/${c.id}/grades" style="--c:${esc(c.color)}"><b>${esc(c.code)}</b><span>${esc(c.title)}</span><small>No. ${esc(myRoster(c.id)?.student_no || "")}</small></a>`).join("")}${St.pending.map((x) => `<div style="--c:var(--chalk)"><b>${esc(x.code)}</b><span>${esc(x.title)}</span><small>Waiting for approval</small></div>`).join("")}</div>` : '<p class="small mute">You haven\'t joined a class yet.</p>'}
+  <section class="card"><h3>Your name</h3><p class="small mute">How your name shows on E-Pandu.</p><div class="row nowrap"><input id="pname" value="${esc(p.display_name || "")}" placeholder="${esc(St.roster[0]?.name || "Your full name")}" maxlength="120"><button class="btn pri" data-act="savename">Save</button></div></section>
+  <section class="card"><h3>Your classes</h3>${St.classes.length || St.pending.length || St.paused.length ? `<div class="mini">${St.classes.map((c) => `<a href="#class/${c.id}/grades" style="--c:${esc(c.color)}"><b>${esc(c.code)}</b><span>${esc(c.title)}</span><small>No. ${esc(myRoster(c.id)?.student_no || "")}</small></a>`).join("")}${St.paused.map((x) => `<div style="--c:#8d8a7d"><b>${esc(x.code)}</b><span>${esc(x.title)}</span><small>Paused by your teacher</small></div>`).join("")}${St.pending.map((x) => `<div style="--c:var(--chalk)"><b>${esc(x.code)}</b><span>${esc(x.title)}</span><small>Waiting for approval</small></div>`).join("")}</div>` : '<p class="small mute">You haven\'t joined a class yet.</p>'}
     <button class="btn sm" data-act="joinform" style="margin-top:12px">+ Join a class</button></section>
   <section class="card"><h3>Settings</h3>
     <div class="setrow"><span>Dark mode</span><button class="switch ${dark ? "on" : ""}" data-act="theme" role="switch" aria-checked="${dark}" aria-label="Dark mode"><i></i></button></div>
-    <div class="setrow"><span>Phone notifications${PUSH.on ? "" : isIOS && !standalone ? '<small class="block mute">Add Pandu to your Home Screen first</small>' : ""}</span><button class="switch ${PUSH.on ? "on" : ""}" data-act="${PUSH.on ? "pushoff" : "pushon"}" role="switch" aria-checked="${PUSH.on}" aria-label="Phone notifications"><i></i></button></div>
+    <div class="setrow"><span>Phone notifications${PUSH.on ? "" : isIOS && !standalone ? '<small class="block mute">Add E-Pandu to your Home Screen first</small>' : ""}</span><button class="switch ${PUSH.on ? "on" : ""}" data-act="${PUSH.on ? "pushoff" : "pushon"}" role="switch" aria-checked="${PUSH.on}" aria-label="Phone notifications"><i></i></button></div>
     <div class="setrow"><span>Password</span><button class="btn sm" data-act="pwform">Change</button></div>
-    <div class="setrow"><span>Pandu shows only your own grades and work.</span></div></section>
+    <div class="setrow"><span>E-Pandu shows only your own grades and work.</span></div></section>
   <button class="btn wide out" data-act="signout">Sign out</button>`;
 }
 
@@ -422,7 +431,7 @@ function render() {
   if (!St.user) return authScreen();
   if (St.tab === "offline") return renderOfflineFiles();
   const body = St.room ? room() : { classes, news, profile }[St.tab]();
-  $("app").innerHTML = `<div class="shell"><header class="bar"><a class="brand" href="#classes"><div class="mark">${MARK}</div><b>Pandu</b></a><a class="mylink" href="#profile" aria-label="Your profile"><span class="small mute">${esc(myName().split(" ")[0])}</span>${avatar(St.profile?.avatar, myName(), "sm")}</a></header>
+  $("app").innerHTML = `<div class="shell"><header class="bar"><a class="brand" href="#classes"><div class="mark">${MARK}</div><b>E-Pandu</b></a><a class="mylink" href="#profile" aria-label="Your profile"><span class="small mute">${esc(myName().split(" ")[0])}</span>${avatar(St.profile?.avatar, myName(), "sm")}</a></header>
     <main class="content ${St.room ? "inroom" : ""} ${St.room && St.rtab === "chat" ? "chatting" : ""}" id="content">${!St.room && St.tab === "classes" ? '<a class="btn sm" href="#offline">Saved materials</a>' : ""}${body}</main></div><nav class="tabbar" id="tabs"></nav>`;
   paintTabs();
   applySearch();
@@ -436,7 +445,7 @@ function route() {
 }
 addEventListener("hashchange", () => { route(); if (St.user) { render(); if (!(St.room && St.rtab === "chat")) scrollTo(0, 0); } });
 
-// Files open inside Pandu: pictures and PDFs show in a viewer; other files download with their real name.
+// Files open inside E-Pandu: pictures and PDFs show in a viewer; other files download with their real name.
 const VIEW = { url: null };
 const registerWorker = () => navigator.serviceWorker.register(import.meta.env.DEV ? "/sw.js?dev" : "/sw.js?build=" + __BUILD__);
 const lessonCache = (id) => "guro-saved-materials-" + id;
@@ -580,7 +589,7 @@ async function openFile(bucket, path, name, saved = false) {
   openSheet(`<div class="vhead"><span class="ft" style="background:#646b66">${esc(ext.toUpperCase().slice(0, 4) || "FILE")}</span><div><b>${esc(name)}</b><small class="mute">${kb}</small></div></div>${body}
     <div class="row nowrap">${type === "application/pdf" && phone ? `<a class="btn pri wide" href="${VIEW.url}" target="_blank" rel="noopener">Open</a>` : ""}<a class="btn ${type === "application/pdf" && phone ? "" : "pri"} wide" href="${VIEW.url}" download="${esc(name)}">${svg("download")}Save to this device</a></div>`);
   if (VIEW.lesson && "caches" in window) {
-    $("sheet")?.querySelector(".sheet").insertAdjacentHTML("beforeend", '<button class="btn wide" data-act="save-offline">Save for offline in Pandu</button>');
+    $("sheet")?.querySelector(".sheet").insertAdjacentHTML("beforeend", '<button class="btn wide" data-act="save-offline">Save for offline in E-Pandu</button>');
   }
   $("sheet")?.classList.add("wide");
 }
@@ -625,7 +634,7 @@ async function saveProfile(patch) {
 /* ---------- sign in ---------- */
 let mode = "up";
 function authScreen() {
-  $("app").innerHTML = `<div class="auth"><div class="board"><div class="mark">${MARK}</div><h1>Pandu for students</h1><p>See announcements from your teachers, your own grades and attendance, hand in work and message your teacher.</p></div>
+  $("app").innerHTML = `<div class="auth"><div class="board"><div class="mark">${MARK}</div><h1>E-Pandu for students</h1><p>See announcements from your teachers, your own grades and attendance, hand in work and message your teacher.</p></div>
   <div class="seg"><button data-mode="up" class="${mode === "up" ? "on" : ""}">Create account</button><button data-mode="in" class="${mode === "in" ? "on" : ""}">Sign in</button></div>
   <form id="authform" novalidate><label>Email<input id="a_email" type="email" autocomplete="email" autocapitalize="off"></label><label>Password<input id="a_pw" type="password" autocomplete="${mode === "up" ? "new-password" : "current-password"}" placeholder="${mode === "up" ? "At least 8 characters" : ""}"></label><div class="err" id="aerr" hidden></div><button class="btn pri wide" id="abtn" type="submit">${mode === "up" ? "Create account" : "Sign in"}</button>${mode === "in" ? '<button class="btn wide" type="button" data-act="forgot">Forgot your password?</button>' : ""}</form>
   <p class="small mute" style="text-align:center">After signing in, you join each class with its code and your student number.</p></div>`;
@@ -681,8 +690,8 @@ function newPasswordScreen(forTeacher) {
     busy($("pbtn"), "Saving", async () => {
       const { error } = await sb.auth.updateUser({ password: a });
       if (error) return show(/different from the old/i.test(error.message) ? "Choose a password different from your old one." : errText(error));
-      notify("ok", "Password changed", forTeacher ? "Sign in to Pandu on your computer with it." : "You're signed in.");
-      if (forTeacher) { await sb.auth.signOut({ scope: "local" }); return messageScreen("Password changed", "Go back to <b>Pandu on your computer</b> and sign in with your new password. You can close this page."); }
+      notify("ok", "Password changed", forTeacher ? "Sign in to E-Pandu on your computer with it." : "You're signed in.");
+      if (forTeacher) { await sb.auth.signOut({ scope: "local" }); return messageScreen("Password changed", "Go back to <b>E-Pandu on your computer</b> and sign in with your new password. You can close this page."); }
       St.user = (await sb.auth.getUser()).data.user; await loadAll(); render();
     });
   };
@@ -961,7 +970,7 @@ async function checkVersion() {
     if (build && build !== __BUILD__ && !$("newver")) {
       const bar = document.createElement("div");
       bar.id = "newver"; bar.className = "newver";
-      bar.innerHTML = `<span><b>Pandu has been updated.</b> Refresh to get the newest version.</span><button class="btn sm chalk" data-act="reload">Refresh</button>`;
+      bar.innerHTML = `<span><b>E-Pandu has been updated.</b> Refresh to get the newest version.</span><button class="btn sm chalk" data-act="reload">Refresh</button>`;
       document.body.appendChild(bar);
     }
   } catch { /* offline: try again later */ }
@@ -984,7 +993,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) chec
   if (forTeacher && St.user) {
     // A teacher confirming their email: they use the desktop app, not this site.
     await sb.auth.signOut({ scope: "local" }); St.user = null;
-    return messageScreen("Email confirmed", "Your Pandu teacher account is ready. Go back to <b>Pandu on your computer</b> and sign in. You can close this page.");
+    return messageScreen("Email confirmed", "Your E-Pandu teacher account is ready. Go back to <b>E-Pandu on your computer</b> and sign in. You can close this page.");
   }
   if ("serviceWorker" in navigator) { try { await registerWorker(); if (pushOK) await pushState(); } catch { /* browser features may be unavailable */ } }
   if (St.user && navigator.onLine) { try { await loadAll(); } catch (e) { notify("err", "Couldn't load your classes", errText(e), 7000); } }
@@ -994,7 +1003,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) chec
   if (kind === "signup" && St.user) notify("ok", "Email confirmed", "Your account is ready. Now join your class with its code.", 6000);
   if (St.user) { const soon = dueSoon().sort((a, b) => a.due - b.due); if (soon[0]) setTimeout(() => notify("info", `${soon[0].a.title} is due ${relDue(soon[0].due)}`, `${soon[0].c.code}${soon.length > 1 ? ` · and ${soon.length - 1} more due soon` : ""}`, 7000), 900); }
   sb.auth.onAuthStateChange((ev) => { if (ev === "SIGNED_OUT") { St.user = null; render(); } if (ev === "PASSWORD_RECOVERY") newPasswordScreen(false); });
-  // Refresh when the student comes back, at most once a minute. Live chat disconnects while Pandu is in the
+  // Refresh when the student comes back, at most once a minute. Live chat disconnects while E-Pandu is in the
   // background, so idle phones don't hold a connection open.
   const back = () => { if (!St.user || $("sheet")) return; if (!St.channel && St.classes.length) listen(St.classes.map((c) => c.id)); if (Date.now() - (St.loadedAt || 0) > 60000) loadAll().then(render).catch(() => {}); };
   addEventListener("focus", back);

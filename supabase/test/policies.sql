@@ -124,6 +124,18 @@ do $$ begin
   begin perform public.admin_set_complimentary(auth.uid(), true); raise exception 'FAIL: teacher made own account complimentary';
   exception when raise_exception then if sqlerrm like 'FAIL%' then raise; end if; end;
 end $$;
+-- While the teacher is inactive, the student sees the class as paused, with no content.
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001', 'stu1@x.com');
+do $$ begin
+  if (select count(*) from public.classes) <> 0 then raise exception 'FAIL: student sees class of inactive teacher'; end if;
+  if (select count(*) from public.grades) <> 0 then raise exception 'FAIL: student sees grades of inactive teacher'; end if;
+  if (select count(*) from public.my_paused_classes()) <> 1 then raise exception 'FAIL: paused class not listed for its student'; end if;
+  if (select code from public.my_paused_classes()) <> 'IT 213' then raise exception 'FAIL: wrong paused class'; end if;
+end $$;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000002', 'stu2@x.com');
+do $$ begin if (select count(*) from public.my_paused_classes()) <> 1 then raise exception 'FAIL: waiting student does not see the paused class'; end if; end $$;
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000b', 'teacher@b.com');
+do $$ begin if (select count(*) from public.my_paused_classes()) <> 0 then raise exception 'FAIL: paused class listed for someone not in it'; end if; end $$;
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000ad', 'areedzgonzales@gmail.com');
 select count(*) as teachers_visible_to_admin from public.admin_teachers();
 -- Complimentary access keeps a teacher active without a trial or payment, and can be taken back.
@@ -138,6 +150,11 @@ do $$ begin if public.teacher_active((select id from public.teachers where email
 select plan, paid_until > now() + interval '27 days' as one_month_added from public.admin_set_plan((select id from public.teachers where email = 'teacher@a.com'), 'paid', 1, 'GCash ref 123');
 select pg_temp.as_user('00000000-0000-0000-0000-00000000000a', 'teacher@a.com');
 insert into public.posts (id, class_id, title) values (gen_random_uuid(), '10000000-0000-0000-0000-000000000001', 'paid again');
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001', 'stu1@x.com');
+do $$ begin
+  if (select count(*) from public.my_paused_classes()) <> 0 then raise exception 'FAIL: class still paused after payment'; end if;
+  if (select count(*) from public.classes) <> 1 then raise exception 'FAIL: class did not come back after payment'; end if;
+end $$;
 -- The same student in two teachers' classes: each teacher sees only their own class; the student sees both.
 select pg_temp.as_user('00000000-0000-0000-0000-00000000000b', 'teacher@b.com');
 reset role;

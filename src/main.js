@@ -47,7 +47,12 @@ const refresh = () => render(true);
 
 function banner() {
   const acc = kv("account");
-  if (!acc || !accountActive(acc)) return "";
+  if (!acc) return "";
+  if (!accountActive(acc)) {
+    const shared = all("classes").filter((c) => !c.archived && !c.deleting && classShared(c.id)).length;
+    if (!shared) return "";
+    return `<div class="banner"><div><b>Your students see ${shared === 1 ? "your shared class" : `your ${shared} shared classes`} as paused</b><div class="small">They can't open announcements, grades, materials or chat until you subscribe. Nothing is deleted, and everything comes back when you do.</div></div><a class="btn sm pri" href="#account">Subscribe</a></div>`;
+  }
   const left = daysLeft(acc);
   const renewalDays = Math.ceil((Date.parse(acc.polarPaidUntil) - Date.now()) / 86400000);
   if (renewalDays > 0 && renewalDays <= 7) return `<div class="banner"><div><b>Payment due in ${renewalDays} day${renewalDays === 1 ? "" : "s"}</b><div class="small">Keep your payment method current to keep shared classes online.</div></div><a class="btn sm" href="#account">Manage payment</a></div>`;
