@@ -16,7 +16,7 @@ select pg_temp.as_user('00000000-0000-0000-0000-00000000000a', 'teacher@a.com');
 select plan from public.ensure_teacher('Teacher A', 'School A');
 do $$ begin
   -- Sign-up starts the 30-day free trial without a card.
-  if not public.teacher_active(auth.uid()) then raise exception 'FAIL: signup did not start the free trial'; end if;
+  if not private.teacher_active(auth.uid()) then raise exception 'FAIL: signup did not start the free trial'; end if;
   if (select abs(extract(epoch from (trial_ends - now() - interval '30 days'))) from public.teachers where id = auth.uid()) > 60
     then raise exception 'FAIL: free trial is not 30 days'; end if;
 end $$;
@@ -42,7 +42,7 @@ reset role;
 -- That must not end the E-Pandu trial the teacher already has.
 select public.apply_polar_teacher_state('00000000-0000-0000-0000-00000000000a', 'polar-test', now() - interval '1 minute', null, null, null, false);
 do $$ begin
-  if not public.teacher_active('00000000-0000-0000-0000-00000000000a') then raise exception 'FAIL: Polar state ended the free trial'; end if;
+  if not private.teacher_active('00000000-0000-0000-0000-00000000000a') then raise exception 'FAIL: Polar state ended the free trial'; end if;
 end $$;
 -- Subscribing during the trial: Polar holds the first charge until the trial ends.
 select public.apply_polar_teacher_state('00000000-0000-0000-0000-00000000000a', 'polar-test', now(), null, now(), now() + interval '30 days', false);
@@ -171,10 +171,10 @@ select complimentary from public.admin_set_complimentary((select id from public.
 do $$ begin if (select plan from public.admin_teachers() where email = 'teacher@a.com') <> 'comp' then raise exception 'FAIL: admin list does not show complimentary'; end if; end $$;
 select pg_temp.as_user('00000000-0000-0000-0000-00000000000a', 'teacher@a.com');
 insert into public.posts (id, class_id, title) values (gen_random_uuid(), '10000000-0000-0000-0000-000000000001', 'complimentary');
-do $$ begin if not public.teacher_active(auth.uid()) then raise exception 'FAIL: complimentary teacher is not active'; end if; end $$;
+do $$ begin if not private.teacher_active(auth.uid()) then raise exception 'FAIL: complimentary teacher is not active'; end if; end $$;
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000ad', 'areedzgonzales@gmail.com');
 select complimentary from public.admin_set_complimentary((select id from public.teachers where email = 'teacher@a.com'), false);
-do $$ begin if public.teacher_active((select id from public.teachers where email = 'teacher@a.com')) then raise exception 'FAIL: complimentary access was not removed'; end if; end $$;
+do $$ begin if private.teacher_active((select id from public.teachers where email = 'teacher@a.com')) then raise exception 'FAIL: complimentary access was not removed'; end if; end $$;
 select plan, paid_until > now() + interval '27 days' as one_month_added from public.admin_set_plan((select id from public.teachers where email = 'teacher@a.com'), 'paid', 1, 'GCash ref 123');
 select pg_temp.as_user('00000000-0000-0000-0000-00000000000a', 'teacher@a.com');
 insert into public.posts (id, class_id, title) values (gen_random_uuid(), '10000000-0000-0000-0000-000000000001', 'paid again');

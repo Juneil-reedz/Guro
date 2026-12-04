@@ -13,13 +13,27 @@
 --   messages      private chat (teacher ↔ one student) and the class group chat
 -- Privacy is enforced here (row level security), not only in the apps.
 
-create extension if not exists pgcrypto;
+-- Extensions live in their own schema, not in public where the API would show them. E-Pandu doesn't use pgcrypto
+-- itself; an older version installed it in public, so it's moved if it's there.
+create schema if not exists extensions;
+do $$ begin
+  if exists (select 1 from pg_extension e join pg_namespace n on n.oid = e.extnamespace where e.extname = 'pgcrypto' and n.nspname = 'public') then
+    alter extension pgcrypto set schema extensions;
+  end if;
+exception when others then raise notice 'pgcrypto stays where it is: %', sqlerrm;
+end $$;
+
+-- Helper functions the privacy rules use live in a schema the API doesn't expose, so nobody can call them
+-- directly over the internet. Signed-in users still need to use them, because the rules run as the user.
+create schema if not exists private;
+revoke all on schema private from public, anon;
+grant usage on schema private to authenticated, service_role;
 
 -- ---------- administrators (the app owner) ----------
 create table if not exists public.admins (email text primary key);
 insert into public.admins (email) values ('areedzgonzales@gmail.com') on conflict do nothing;
 
-create or replace function public.is_admin() returns boolean
+create or replace function private.is_admin() returns boolean
 language sql stable security definer set search_path = public as $$
   select exists (select 1 from public.admins a where lower(a.email) = lower(coalesce(auth.jwt() ->> 'email', '')));
 $$;
@@ -75,7 +89,7 @@ alter table public.teachers alter column trial_ends drop not null;
 update public.teachers set plan = case when plan = 'trial' then 'free' else plan end, trial_ends = null
 where trial_started_at is null and (plan = 'trial' or trial_ends is not null);
 
-create or replace function public.teacher_active(t uuid) returns boolean
+create or replace function private.teacher_active(t uuid) returns boolean
 language sql stable security definer set search_path = public as $$
   select exists (
     select 1 from public.teachers x where x.id = t
@@ -157,7 +171,7 @@ create table if not exists public.roster (
 );
 create index if not exists roster_user_idx on public.roster (student_user);
 
-create or replace function public.owns_class(c uuid) returns boolean
+create or replace function private.owns_class(c uuid) returns boolean
 language sql stable security definer set search_path = public as $$
   select exists (select 1 from public.classes x where x.id = c and x.teacher_id = auth.uid());
 $$;
@@ -166,21 +180,21 @@ $$;
 alter table public.roster add column if not exists approved boolean not null default false;
 alter table public.roster add column if not exists student_email text not null default '';
 
-create or replace function public.in_class(c uuid) returns boolean
+create or replace function private.in_class(c uuid) returns boolean
 language sql stable security definer set search_path = public as $$
   select exists (select 1 from public.roster r join public.classes k on k.id = r.class_id
     where r.class_id = c and r.student_user = auth.uid() and r.approved and not r.removed and not k.archived
-      and public.teacher_active(k.teacher_id));
+      and private.teacher_active(k.teacher_id));
 $$;
 
-create or replace function public.my_roster(r uuid) returns boolean
+create or replace function private.my_roster(r uuid) returns boolean
 language sql stable security definer set search_path = public as $$
   select exists (select 1 from public.roster x join public.classes k on k.id = x.class_id
     where x.id = r and x.student_user = auth.uid() and x.approved and not x.removed and not k.archived
-      and public.teacher_active(k.teacher_id));
+      and private.teacher_active(k.teacher_id));
 $$;
 
-create or replace function public.roster_class(r uuid) returns uuid
+create or replace function private.roster_class(r uuid) returns uuid
 language sql stable security definer set search_path = public as $$
   select class_id from public.roster where id = r;
 $$;
@@ -193,7 +207,7 @@ begin
   if auth.uid() is null then raise exception 'Please sign in first.'; end if;
   select * into c from public.classes where upper(replace(join_code, '-', '')) = upper(replace(trim(p_code), '-', '')) and not archived;
   if not found then raise exception 'That class code was not found. Check it with your teacher.'; end if;
-  if not public.teacher_active(c.teacher_id) then raise exception 'This class is paused right now. Ask your teacher when it reopens.'; end if;
+  if not private.teacher_active(c.teacher_id) then raise exception 'This class is paused right now. Ask your teacher when it reopens.'; end if;
   select * into r from public.roster where class_id = c.id and upper(trim(student_no)) = upper(trim(p_student_no)) and not removed;
   if not found then raise exception 'Your student number is not on this class list yet. Ask your teacher to add you.'; end if;
   if r.student_user is not null and r.student_user <> auth.uid() then
@@ -209,7 +223,7 @@ language sql stable security definer set search_path = public as $$
   select c.id, c.code, c.title, c.section, c.teacher_name, r.student_no, r.joined_at
   from public.roster r join public.classes c on c.id = r.class_id
   where r.student_user = auth.uid() and not r.approved and not r.removed and not c.archived
-    and public.teacher_active(c.teacher_id)
+    and private.teacher_active(c.teacher_id)
   order by r.joined_at;
 $$;
 
@@ -220,7 +234,7 @@ language sql stable security definer set search_path = public as $$
   select c.id, c.code, c.title, c.section, c.teacher_name, r.student_no, r.approved
   from public.roster r join public.classes c on c.id = r.class_id
   where r.student_user = auth.uid() and not r.removed and not c.archived
-    and not public.teacher_active(c.teacher_id)
+    and not private.teacher_active(c.teacher_id)
   order by c.code;
 $$;
 
@@ -280,13 +294,13 @@ create table if not exists public.submissions (
 create or replace function public.guard_submission() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
-  if public.owns_class(new.class_id) then
+  if private.owns_class(new.class_id) then
     if tg_op = 'UPDATE' then
       new.files := old.files; new.note := old.note; new.submitted_at := old.submitted_at;
     end if;
     new.scored_at := case when new.score is distinct from (case when tg_op = 'UPDATE' then old.score end) then now() else new.scored_at end;
   else
-    new.class_id := public.roster_class(new.roster_id);
+    new.class_id := private.roster_class(new.roster_id);
     if tg_op = 'UPDATE' then
       new.score := old.score; new.feedback := old.feedback; new.scored_at := old.scored_at;
       new.submitted_at := now();
@@ -328,7 +342,7 @@ language plpgsql security definer set search_path = public as $$
 declare locked boolean;
 begin
   new.sender := auth.uid();
-  new.from_teacher := public.owns_class(new.class_id);
+  new.from_teacher := private.owns_class(new.class_id);
   if not new.from_teacher then
     select chat_locked into locked from public.classes where id = new.class_id;
     if new.roster_id is null and locked then raise exception 'Only the teacher can post in this class chat.'; end if;
@@ -356,7 +370,7 @@ create or replace function public.guard_message_edit() returns trigger
 language plpgsql security definer set search_path = public as $$
 declare mine boolean := old.sender = auth.uid();
 begin
-  if not mine and not public.owns_class(old.class_id) then raise exception 'You can only change your own messages.'; end if;
+  if not mine and not private.owns_class(old.class_id) then raise exception 'You can only change your own messages.'; end if;
   if old.deleted then raise exception 'This message was deleted.'; end if;
   new.id := old.id; new.class_id := old.class_id; new.roster_id := old.roster_id; new.sender := old.sender;
   new.sender_name := old.sender_name; new.from_teacher := old.from_teacher; new.created_at := old.created_at;
@@ -389,67 +403,67 @@ alter table public.submissions enable row level security;
 alter table public.messages enable row level security;
 
 drop policy if exists "teacher reads self" on public.teachers;
-create policy "teacher reads self" on public.teachers for select using (id = (select auth.uid()) or public.is_admin());
+create policy "teacher reads self" on public.teachers for select using (id = (select auth.uid()) or private.is_admin());
 
 drop policy if exists "teacher manages classes" on public.classes;
 create policy "teacher manages classes" on public.classes for all
-  using (teacher_id = (select auth.uid())) with check (teacher_id = (select auth.uid()) and public.teacher_active((select auth.uid())));
+  using (teacher_id = (select auth.uid())) with check (teacher_id = (select auth.uid()) and private.teacher_active((select auth.uid())));
 drop policy if exists "students see their classes" on public.classes;
-create policy "students see their classes" on public.classes for select using (public.in_class(id));
+create policy "students see their classes" on public.classes for select using (private.in_class(id));
 
 drop policy if exists "teacher manages roster" on public.roster;
 create policy "teacher manages roster" on public.roster for all
-  using (public.owns_class(class_id)) with check (public.owns_class(class_id) and public.teacher_active((select auth.uid())));
+  using (private.owns_class(class_id)) with check (private.owns_class(class_id) and private.teacher_active((select auth.uid())));
 drop policy if exists "student sees own roster row" on public.roster;
 create policy "student sees own roster row" on public.roster for select using (student_user = (select auth.uid()));
 
 drop policy if exists "teacher manages grades" on public.grades;
 create policy "teacher manages grades" on public.grades for all
-  using (public.owns_class(class_id)) with check (public.owns_class(class_id) and public.teacher_active((select auth.uid())));
+  using (private.owns_class(class_id)) with check (private.owns_class(class_id) and private.teacher_active((select auth.uid())));
 drop policy if exists "student sees own grades" on public.grades;
-create policy "student sees own grades" on public.grades for select using (public.my_roster(roster_id));
+create policy "student sees own grades" on public.grades for select using (private.my_roster(roster_id));
 
 drop policy if exists "teacher manages posts" on public.posts;
 create policy "teacher manages posts" on public.posts for all
-  using (public.owns_class(class_id)) with check (public.owns_class(class_id) and public.teacher_active((select auth.uid())));
+  using (private.owns_class(class_id)) with check (private.owns_class(class_id) and private.teacher_active((select auth.uid())));
 drop policy if exists "students read posts" on public.posts;
-create policy "students read posts" on public.posts for select using (public.in_class(class_id) and not deleted);
+create policy "students read posts" on public.posts for select using (private.in_class(class_id) and not deleted);
 
 drop policy if exists "teacher manages assignments" on public.assignments;
 create policy "teacher manages assignments" on public.assignments for all
-  using (public.owns_class(class_id)) with check (public.owns_class(class_id) and public.teacher_active((select auth.uid())));
+  using (private.owns_class(class_id)) with check (private.owns_class(class_id) and private.teacher_active((select auth.uid())));
 drop policy if exists "students read assignments" on public.assignments;
-create policy "students read assignments" on public.assignments for select using (public.in_class(class_id) and not deleted);
+create policy "students read assignments" on public.assignments for select using (private.in_class(class_id) and not deleted);
 
 drop policy if exists "teacher reads and scores submissions" on public.submissions;
-create policy "teacher reads and scores submissions" on public.submissions for select using (public.owns_class(class_id));
+create policy "teacher reads and scores submissions" on public.submissions for select using (private.owns_class(class_id));
 drop policy if exists "teacher scores submissions" on public.submissions;
 create policy "teacher scores submissions" on public.submissions for update
-  using (public.owns_class(class_id)) with check (public.owns_class(class_id) and public.teacher_active((select auth.uid())));
+  using (private.owns_class(class_id)) with check (private.owns_class(class_id) and private.teacher_active((select auth.uid())));
 drop policy if exists "student reads own submissions" on public.submissions;
-create policy "student reads own submissions" on public.submissions for select using (public.my_roster(roster_id));
+create policy "student reads own submissions" on public.submissions for select using (private.my_roster(roster_id));
 drop policy if exists "student hands in" on public.submissions;
-create policy "student hands in" on public.submissions for insert with check (public.my_roster(roster_id));
+create policy "student hands in" on public.submissions for insert with check (private.my_roster(roster_id));
 drop policy if exists "student replaces own work" on public.submissions;
-create policy "student replaces own work" on public.submissions for update using (public.my_roster(roster_id)) with check (public.my_roster(roster_id));
+create policy "student replaces own work" on public.submissions for update using (private.my_roster(roster_id)) with check (private.my_roster(roster_id));
 
 drop policy if exists "read messages" on public.messages;
 create policy "read messages" on public.messages for select using (
-  public.owns_class(class_id)
-  or (roster_id is null and public.in_class(class_id))
-  or (roster_id is not null and public.my_roster(roster_id))
+  private.owns_class(class_id)
+  or (roster_id is null and private.in_class(class_id))
+  or (roster_id is not null and private.my_roster(roster_id))
 );
 drop policy if exists "send messages" on public.messages;
 create policy "send messages" on public.messages for insert with check (
-  (public.owns_class(class_id) and public.teacher_active((select auth.uid())))
-  or (roster_id is null and public.in_class(class_id))
-  or (roster_id is not null and public.my_roster(roster_id) and public.roster_class(roster_id) = class_id)
+  (private.owns_class(class_id) and private.teacher_active((select auth.uid())))
+  or (roster_id is null and private.in_class(class_id))
+  or (roster_id is not null and private.my_roster(roster_id) and private.roster_class(roster_id) = class_id)
 );
 drop policy if exists "change messages" on public.messages;
 create policy "change messages" on public.messages for update
-  using (sender = (select auth.uid()) or public.owns_class(class_id)) with check (sender = (select auth.uid()) or public.owns_class(class_id));
+  using (sender = (select auth.uid()) or private.owns_class(class_id)) with check (sender = (select auth.uid()) or private.owns_class(class_id));
 drop policy if exists "delete own messages" on public.messages;
-create policy "delete own messages" on public.messages for delete using (sender = (select auth.uid()) or public.owns_class(class_id));
+create policy "delete own messages" on public.messages for delete using (sender = (select auth.uid()) or private.owns_class(class_id));
 
 -- ---------- feedback and payment references (read by the administrator) ----------
 create table if not exists public.feedback (
@@ -466,9 +480,9 @@ alter table public.feedback enable row level security;
 drop policy if exists "anyone signed in sends feedback" on public.feedback;
 create policy "anyone signed in sends feedback" on public.feedback for insert with check ((select auth.uid()) is not null and sender = (select auth.uid()));
 drop policy if exists "admin reads feedback" on public.feedback;
-create policy "admin reads feedback" on public.feedback for select using (public.is_admin() or sender = (select auth.uid()));
+create policy "admin reads feedback" on public.feedback for select using (private.is_admin() or sender = (select auth.uid()));
 drop policy if exists "admin marks feedback" on public.feedback;
-create policy "admin marks feedback" on public.feedback for update using (public.is_admin());
+create policy "admin marks feedback" on public.feedback for update using (private.is_admin());
 
 -- ---------- administrator tools ----------
 -- Returns more columns than before, so the old version is dropped first.
@@ -479,11 +493,11 @@ create or replace function public.admin_teachers() returns table (
   polar_trial_ends timestamptz, polar_trial_cancels boolean, polar_customer boolean, manual_paid_until timestamptz)
 language plpgsql stable security definer set search_path = public as $$
 begin
-  if not public.is_admin() then raise exception 'Only the administrator can see this.'; end if;
+  if not private.is_admin() then raise exception 'Only the administrator can see this.'; end if;
   return query
     select t.id, t.email, t.name, t.school,
       case when t.complimentary then 'comp' when t.polar_paid_until > now() then 'paid' else t.plan end,
-      t.trial_ends, greatest(t.paid_until, t.polar_paid_until), public.teacher_active(t.id),
+      t.trial_ends, greatest(t.paid_until, t.polar_paid_until), private.teacher_active(t.id),
       (select count(*) from public.classes c where c.teacher_id = t.id and not c.archived),
       (select count(*) from public.roster r join public.classes c on c.id = r.class_id where c.teacher_id = t.id and r.student_user is not null),
       t.created_at, t.last_seen, t.note,
@@ -498,7 +512,7 @@ create or replace function public.admin_set_plan(p_teacher uuid, p_plan text, p_
 language plpgsql security definer set search_path = public as $$
 declare r public.teachers;
 begin
-  if not public.is_admin() then raise exception 'Only the administrator can change plans.'; end if;
+  if not private.is_admin() then raise exception 'Only the administrator can change plans.'; end if;
   if p_plan not in ('trial', 'paid', 'free') then raise exception 'Unknown plan.'; end if;
   update public.teachers set
     plan = p_plan,
@@ -517,7 +531,7 @@ end $$;
 create or replace function public.admin_set_note(p_teacher uuid, p_note text) returns void
 language plpgsql security definer set search_path = public as $$
 begin
-  if not public.is_admin() then raise exception 'Only the administrator can change notes.'; end if;
+  if not private.is_admin() then raise exception 'Only the administrator can change notes.'; end if;
   update public.teachers set note = left(coalesce(p_note, ''), 500) where id = p_teacher;
   if not found then raise exception 'Teacher not found.'; end if;
 end $$;
@@ -527,7 +541,7 @@ create or replace function public.admin_set_complimentary(p_teacher uuid, p_on b
 language plpgsql security definer set search_path = public as $$
 declare r public.teachers;
 begin
-  if not public.is_admin() then raise exception 'Only the administrator can change plans.'; end if;
+  if not private.is_admin() then raise exception 'Only the administrator can change plans.'; end if;
   update public.teachers set complimentary = coalesce(p_on, false), note = coalesce(p_note, note)
   where id = p_teacher returning * into r;
   if not found then raise exception 'Teacher not found.'; end if;
@@ -542,22 +556,22 @@ on conflict (id) do update set file_size_limit = excluded.file_size_limit;
 -- materials/<class_id>/<file>  ·  work/<class_id>/<assignment_id>/<roster_id>/<file>
 drop policy if exists "guro materials read" on storage.objects;
 create policy "guro materials read" on storage.objects for select using (
-  bucket_id = 'materials' and (public.owns_class(((storage.foldername(name))[1])::uuid) or public.in_class(((storage.foldername(name))[1])::uuid)));
+  bucket_id = 'materials' and (private.owns_class(((storage.foldername(name))[1])::uuid) or private.in_class(((storage.foldername(name))[1])::uuid)));
 drop policy if exists "guro materials write" on storage.objects;
 create policy "guro materials write" on storage.objects for insert with check (
-  bucket_id = 'materials' and public.owns_class(((storage.foldername(name))[1])::uuid) and public.teacher_active((select auth.uid())));
+  bucket_id = 'materials' and private.owns_class(((storage.foldername(name))[1])::uuid) and private.teacher_active((select auth.uid())));
 drop policy if exists "guro materials delete" on storage.objects;
 create policy "guro materials delete" on storage.objects for delete using (
-  bucket_id = 'materials' and public.owns_class(((storage.foldername(name))[1])::uuid));
+  bucket_id = 'materials' and private.owns_class(((storage.foldername(name))[1])::uuid));
 drop policy if exists "guro work read" on storage.objects;
 create policy "guro work read" on storage.objects for select using (
-  bucket_id = 'work' and (public.owns_class(((storage.foldername(name))[1])::uuid) or public.my_roster(((storage.foldername(name))[3])::uuid)));
+  bucket_id = 'work' and (private.owns_class(((storage.foldername(name))[1])::uuid) or private.my_roster(((storage.foldername(name))[3])::uuid)));
 drop policy if exists "guro work write" on storage.objects;
 create policy "guro work write" on storage.objects for insert with check (
-  bucket_id = 'work' and public.my_roster(((storage.foldername(name))[3])::uuid));
+  bucket_id = 'work' and private.my_roster(((storage.foldername(name))[3])::uuid));
 drop policy if exists "guro work delete" on storage.objects;
 create policy "guro work delete" on storage.objects for delete using (
-  bucket_id = 'work' and (public.owns_class(((storage.foldername(name))[1])::uuid) or public.my_roster(((storage.foldername(name))[3])::uuid)));
+  bucket_id = 'work' and (private.owns_class(((storage.foldername(name))[1])::uuid) or private.my_roster(((storage.foldername(name))[3])::uuid)));
 
 -- ---------- student profiles ----------
 -- A student's own name and photo. The photo is a small JPEG stored as a data URL (about 30 KB).
@@ -594,7 +608,7 @@ language sql stable security definer set search_path = public as $$
   select r.student_user, p.avatar
   from public.roster r join public.profiles p on p.id = r.student_user
   where r.class_id = p_class and r.approved and not r.removed and p.avatar <> ''
-    and (public.in_class(p_class) or public.owns_class(p_class));
+    and (private.in_class(p_class) or private.owns_class(p_class));
 $$;
 
 -- ---------- live class meetings ----------
@@ -727,21 +741,21 @@ alter table public.student_groups enable row level security;
 alter table public.student_group_members enable row level security;
 alter table public.student_group_messages enable row level security;
 
-create or replace function public.in_group(g uuid) returns boolean
+create or replace function private.in_group(g uuid) returns boolean
 language sql stable security definer set search_path = public as $$
   select exists (select 1 from public.student_group_members m join public.student_groups s on s.id = m.group_id
-    where m.group_id = g and m.user_id = auth.uid() and public.in_class(s.class_id));
+    where m.group_id = g and m.user_id = auth.uid() and private.in_class(s.class_id));
 $$;
 
 drop policy if exists "members read groups" on public.student_groups;
-create policy "members read groups" on public.student_groups for select using (public.in_group(id));
+create policy "members read groups" on public.student_groups for select using (private.in_group(id));
 drop policy if exists "members read members" on public.student_group_members;
-create policy "members read members" on public.student_group_members for select using (public.in_group(group_id));
+create policy "members read members" on public.student_group_members for select using (private.in_group(group_id));
 drop policy if exists "members read group messages" on public.student_group_messages;
-create policy "members read group messages" on public.student_group_messages for select using (public.in_group(group_id));
+create policy "members read group messages" on public.student_group_messages for select using (private.in_group(group_id));
 drop policy if exists "members send group messages" on public.student_group_messages;
 create policy "members send group messages" on public.student_group_messages for insert
-  with check (sender = (select auth.uid()) and public.in_group(group_id));
+  with check (sender = (select auth.uid()) and private.in_group(group_id));
 drop policy if exists "delete own group messages" on public.student_group_messages;
 create policy "delete own group messages" on public.student_group_messages for delete using (sender = (select auth.uid()));
 
@@ -763,7 +777,7 @@ create or replace function public.create_student_group(p_class uuid, p_name text
 language plpgsql security definer set search_path = public as $$
 declare g public.student_groups; n text := btrim(coalesce(p_name, ''));
 begin
-  if not public.in_class(p_class) then raise exception 'You can only start a group in a class you''re in.'; end if;
+  if not private.in_class(p_class) then raise exception 'You can only start a group in a class you''re in.'; end if;
   if n = '' then raise exception 'Give your group a name.'; end if;
   if length(n) > 60 then raise exception 'Use a group name of 60 characters or fewer.'; end if;
   if (select count(*) from public.student_groups x where x.class_id = p_class and x.owner = auth.uid()) >= 10 then
@@ -781,7 +795,7 @@ declare g public.student_groups;
 begin
   select * into g from public.student_groups x where x.invite_token = btrim(coalesce(p_token, ''));
   if not found then raise exception 'This invite link no longer works. Ask for a new one.'; end if;
-  if not public.in_class(g.class_id) then
+  if not private.in_class(g.class_id) then
     raise exception 'This invite is for students in another class. Join that class first, then open the link again.'; end if;
   return query select g.id, g.name, g.class_id, c.code, c.title,
     (select count(*)::int from public.student_group_members m where m.group_id = g.id),
@@ -795,7 +809,7 @@ declare g public.student_groups;
 begin
   select * into g from public.student_groups x where x.invite_token = btrim(coalesce(p_token, ''));
   if not found then raise exception 'This invite link no longer works. Ask for a new one.'; end if;
-  if not public.in_class(g.class_id) then
+  if not private.in_class(g.class_id) then
     raise exception 'This invite is for students in another class. Join that class first, then open the link again.'; end if;
   if exists (select 1 from public.student_group_removed x where x.group_id = g.id and x.user_id = auth.uid()) then
     raise exception 'You were removed from this group, so its link doesn''t work for you.'; end if;
@@ -810,7 +824,7 @@ create or replace function public.student_group_members_list(p_group uuid)
 returns table (user_id uuid, name text, is_owner boolean, joined_at timestamptz)
 language plpgsql stable security definer set search_path = public as $$
 begin
-  if not public.in_group(p_group) then raise exception 'You''re not in this group.'; end if;
+  if not private.in_group(p_group) then raise exception 'You''re not in this group.'; end if;
   return query select m.user_id, coalesce(r.name, 'Former classmate'), m.user_id = g.owner, m.joined_at
   from public.student_group_members m join public.student_groups g on g.id = m.group_id
   left join public.roster r on r.class_id = g.class_id and r.student_user = m.user_id and not r.removed
@@ -831,15 +845,15 @@ begin
   end if;
 end $$;
 
-create or replace function public.own_student_group(p_group uuid) returns boolean
+create or replace function private.own_student_group(p_group uuid) returns boolean
 language sql stable security definer set search_path = public as $$
-  select public.in_group(p_group) and exists (select 1 from public.student_groups g where g.id = p_group and g.owner = auth.uid());
+  select private.in_group(p_group) and exists (select 1 from public.student_groups g where g.id = p_group and g.owner = auth.uid());
 $$;
 
 create or replace function public.remove_student_group_member(p_group uuid, p_user uuid) returns void
 language plpgsql security definer set search_path = public as $$
 begin
-  if not public.own_student_group(p_group) then raise exception 'Only the person who started the group can remove members.'; end if;
+  if not private.own_student_group(p_group) then raise exception 'Only the person who started the group can remove members.'; end if;
   if p_user = auth.uid() then raise exception 'To leave your own group, choose Leave group.'; end if;
   delete from public.student_group_members m where m.group_id = p_group and m.user_id = p_user;
   insert into public.student_group_removed (group_id, user_id) values (p_group, p_user) on conflict do nothing;
@@ -850,7 +864,7 @@ create or replace function public.reset_student_group_link(p_group uuid) returns
 language plpgsql security definer set search_path = public as $$
 declare t text;
 begin
-  if not public.own_student_group(p_group) then raise exception 'Only the person who started the group can change its link.'; end if;
+  if not private.own_student_group(p_group) then raise exception 'Only the person who started the group can change its link.'; end if;
   update public.student_groups g set invite_token = replace(gen_random_uuid()::text, '-', '') where g.id = p_group returning g.invite_token into t;
   return t;
 end $$;
@@ -858,11 +872,11 @@ end $$;
 create or replace function public.delete_student_group(p_group uuid) returns void
 language plpgsql security definer set search_path = public as $$
 begin
-  if not public.own_student_group(p_group) then raise exception 'Only the person who started the group can delete it.'; end if;
+  if not private.own_student_group(p_group) then raise exception 'Only the person who started the group can delete it.'; end if;
   delete from public.student_groups g where g.id = p_group;
 end $$;
 
-grant execute on function public.in_group(uuid), public.own_student_group(uuid), public.create_student_group(uuid, text),
+grant execute on function private.in_group(uuid), private.own_student_group(uuid), public.create_student_group(uuid, text),
   public.student_group_invite(text), public.join_student_group(text), public.student_group_members_list(uuid),
   public.leave_student_group(uuid), public.remove_student_group_member(uuid, uuid), public.reset_student_group_link(uuid),
   public.delete_student_group(uuid) to authenticated;
@@ -880,4 +894,41 @@ do $$ begin
 end $$;
 
 grant execute on function public.ensure_teacher(text, text), public.join_class(text, text), public.my_pending(), public.my_paused_classes(), public.teacher_student_photos(timestamptz), public.class_photos(uuid), public.save_push_sub(text, text, text), public.admin_teachers(),
-  public.admin_set_plan(uuid, text, int, text), public.admin_set_complimentary(uuid, boolean, text), public.admin_set_note(uuid, text), public.teacher_active(uuid), public.is_admin() to authenticated;
+  public.admin_set_plan(uuid, text, int, text), public.admin_set_complimentary(uuid, boolean, text), public.admin_set_note(uuid, text), private.teacher_active(uuid), private.is_admin() to authenticated;
+
+-- ---------- who can call database functions ----------
+-- Nothing in E-Pandu calls the database before signing in, so no function is open to signed-out visitors.
+-- Functions that only run automatically on save can't be called directly either. Signed-in users can call
+-- the functions the apps use; each checks inside who is calling.
+create or replace function public.teacher_active(t uuid) returns boolean
+language sql stable security invoker set search_path = public as $$ select private.teacher_active(t) $$;
+do $$ declare f record; begin
+  for f in select p.oid::regprocedure as sig from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname in ('public', 'private') and p.prokind = 'f'
+      and not exists (select 1 from pg_depend d where d.objid = p.oid and d.deptype = 'e')
+  loop
+    execute format('revoke execute on function %s from public, anon', f.sig);
+  end loop;
+end $$;
+alter default privileges in schema public revoke execute on functions from public, anon;
+grant execute on all functions in schema private to authenticated, service_role;
+grant execute on function public.teacher_active(uuid) to authenticated, service_role;
+revoke execute on function public.guard_message(), public.guard_message_edit(), public.guard_submission(),
+  public.guard_group_message(), public.notify_students() from authenticated;
+
+-- The old copies of the helpers in public, from before they moved. Each is removed only if nothing uses it.
+do $$ declare f text; begin
+  foreach f in array array['public.in_class(uuid)', 'public.in_group(uuid)', 'public.is_admin()', 'public.my_roster(uuid)',
+    'public.own_student_group(uuid)', 'public.owns_class(uuid)', 'public.roster_class(uuid)'] loop
+    begin execute 'drop function if exists ' || f;
+    exception when dependent_objects_still_exist then raise notice '% is still in use, so it stays', f; end;
+  end loop;
+end $$;
+
+-- Tables only the server uses: say so explicitly, so no rule can ever open them by accident.
+drop policy if exists "server only" on public.admins;
+create policy "server only" on public.admins for all using (false) with check (false);
+drop policy if exists "server only" on public.push_sent;
+create policy "server only" on public.push_sent for all using (false) with check (false);
+drop policy if exists "server only" on public.student_group_removed;
+create policy "server only" on public.student_group_removed for all using (false) with check (false);
