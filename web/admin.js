@@ -1,4 +1,4 @@
-// Pandu administrator page: teachers, trials and subscriptions, and payment references.
+// E-Pandu administrator page: teachers, trials and subscriptions, and payment references.
 import "@fontsource/lexend/400.css";
 import "@fontsource/lexend/600.css";
 import "./web.css";
@@ -26,7 +26,7 @@ function status(t) {
 function render() {
   const paying = T.filter((t) => t.plan === "paid" && t.paid_until && new Date(t.paid_until) > new Date()).length;
   const open = F.filter((f) => !f.done);
-  $("app").innerHTML = `<div class="admin"><div class="row between"><div class="row"><div class="mark"><svg viewBox="0 0 32 32" fill="none" stroke="#1e3d36" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8c4-2 8-2 12 1 4-3 8-3 12-1v17c-4-2-8-2-12 1-4-3-8-3-12-1z"/><path d="M16 9v17"/></svg></div><h1>Pandu admin</h1></div><button class="btn sm" data-act="out">Sign out</button></div>
+  $("app").innerHTML = `<div class="admin"><div class="row between"><div class="row"><div class="mark"><svg viewBox="0 0 32 32" fill="none" stroke="#1e3d36" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8c4-2 8-2 12 1 4-3 8-3 12-1v17c-4-2-8-2-12 1-4-3-8-3-12-1z"/><path d="M16 9v17"/></svg></div><h1>E-Pandu admin</h1></div><button class="btn sm" data-act="out">Sign out</button></div>
   <div class="row" style="gap:14px"><div class="card" style="flex:1"><div class="mute small">Teachers</div><div class="big" style="font-size:32px">${T.length}</div></div><div class="card" style="flex:1"><div class="mute small">Paying</div><div class="big" style="font-size:32px">${paying}</div><div class="small mute">₱${(paying * PRICE_MONTHLY).toLocaleString()} a month</div></div><div class="card" style="flex:1"><div class="mute small">On trial</div><div class="big" style="font-size:32px">${T.filter((t) => t.plan === "trial" && new Date(t.trial_ends) > new Date()).length}</div></div></div>
   <div class="card"><h2>Teachers</h2><div class="scroll" style="margin-top:10px"><table><tr><th>Teacher</th><th>School</th><th>Status</th><th class="num">Classes</th><th class="num">Students on app</th><th>Joined</th><th>Note</th><th></th></tr>
   ${T.map((t) => `<tr><td><b>${esc(t.name || "—")}</b><div class="small mute">${esc(t.email)}</div></td><td>${esc(t.school)}</td><td>${status(t)}</td><td class="num">${t.classes}</td><td class="num">${t.students}</td><td class="small">${day(t.created_at)}</td><td class="small">${esc(t.note)}</td>
@@ -34,7 +34,7 @@ function render() {
   <div class="card"><h2>Payments and feedback</h2><p class="small mute">${open.length} not yet handled.</p><div class="list" style="margin-top:10px">${F.map((f) => `<div class="row between" style="padding:12px 0;${f.done ? "opacity:.5" : ""}"><div style="flex:1;min-width:240px"><span class="tag ${f.kind === "Payment" ? "warn" : "blue"}">${esc(f.kind)}</span> <b>${esc(f.email)}</b> <span class="small mute">${day(f.created_at)} · ${esc(f.app)}</span><div style="margin-top:4px;white-space:pre-wrap">${esc(f.body)}</div></div>${f.done ? "" : `<button class="btn sm" data-act="done" data-id="${f.id}">Mark handled</button>`}</div>`).join("") || '<p class="empty">Nothing yet.</p>'}</div></div></div>`;
 }
 function login(msg = "") {
-  $("app").innerHTML = `<div class="auth"><div class="board"><h1>Pandu admin</h1><p>For the Pandu administrator only.</p></div><form id="f"><label>Email<input id="e" type="email" autocomplete="email"></label><label>Password<input id="p" type="password" autocomplete="current-password"></label><div class="err">${esc(msg)}</div><button class="btn pri wide">Sign in</button></form><p class="small mute">Use the same email as the admin account (areedzgonzales@gmail.com). If it has no account yet, create one first on the student page with that email.</p></div>`;
+  $("app").innerHTML = `<div class="auth"><div class="board"><h1>E-Pandu admin</h1><p>For the E-Pandu administrator only.</p></div><form id="f"><label>Email<input id="e" type="email" autocomplete="email"></label><label>Password<input id="p" type="password" autocomplete="current-password"></label><div class="err">${esc(msg)}</div><button class="btn pri wide">Sign in</button></form><p class="small mute">Use the same email as the admin account (areedzgonzales@gmail.com). If it has no account yet, create one first on the student page with that email.</p></div>`;
   $("f").onsubmit = async (ev) => { ev.preventDefault(); const { error } = await sb.auth.signInWithPassword({ email: $("e").value.trim(), password: $("p").value }); if (error) return login(error.message === "Invalid login credentials" ? "The email or password is wrong." : error.message); start(); };
 }
 document.addEventListener("click", async (e) => {

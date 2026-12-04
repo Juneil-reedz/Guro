@@ -14,8 +14,12 @@ const step = async (name, fn) => { try { await fn(); await p.waitForTimeout(350)
 await p.goto(URL);
 await p.waitForSelector("#splash.hide", { state: "attached", timeout: 10000 });
 await p.waitForTimeout(800);
+// A teacher with student features unlocked sees a one-time welcome first.
+const tour = p.locator("[data-act=paid-tour-done]");
+if (await tour.isVisible().catch(() => false)) await tour.click();
 await shot("01-welcome-today");
 await step("add class", async () => { await p.click("[data-act=newclass]"); await p.click("[data-act=saveclass]"); await p.fill("#k_code", "IT 213"); await p.fill("#k_sec", "BSIT 2B"); await p.fill("#k_title", "Data Structures & Algorithms"); await p.fill("#k_room", "R-304"); await p.click("[data-act=saveclass]"); await p.waitForSelector("[data-act=importstu]"); });
+await step("share class with students", async () => { await p.click("[data-act=shareclass]"); await p.click("[data-act=confirm-shareclass]"); await p.waitForSelector("[data-act=shareclass]", { state: "detached" }); });
 await step("paste class list", async () => { await p.click("[data-act=importstu] >> nth=0"); await p.fill("#imp", "2026-001, Santos, Aira\n2026-002\tReyes\tMark\n2026-003, Cruz, Bea Mae\nbad line\n2026-004, Garcia, Kenneth"); await p.click("[data-act=doimport]"); await p.waitForTimeout(500); });
 await step("add one student", async () => { await p.click("[data-act=addstu] >> nth=0"); await p.fill("#n_no", "2026-001"); await p.fill("#n_last", "X"); await p.fill("#n_first", "Y"); await p.click("[data-act=savenewstu] >> nth=0"); await p.waitForTimeout(300); await p.fill("#n_no", "2026-005"); await p.click("[data-act=savenewstu] >> nth=0"); });
 await p.click("[data-act=close] >> nth=0").catch(() => {});
