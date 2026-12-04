@@ -38,6 +38,10 @@ const IC = {
   copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>',
   edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13 7 4 4"/>',
   trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
+  group: '<circle cx="9" cy="8" r="3.2"/><path d="M3 19a6 6 0 0 1 12 0"/><path d="M16 5.5a3 3 0 0 1 0 5.8M18 19a5.5 5.5 0 0 0-3-4.9"/>',
+  link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  leave: '<path d="M14 4h5v16h-5"/><path d="M10 8l-4 4 4 4M6 12h10"/>',
 };
 const svg = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${IC[k]}</svg>`;
 
@@ -71,7 +75,7 @@ async function busy(btn, label, fn) {
 
 /* ---------- state ---------- */
 // Screens: #classes, #news, #profile, and #class/<id>/<grades|work|chat> for one class's room.
-const St = { user: null, tab: "classes", room: null, rtab: "grades", chat: "teacher", feed: "all", dl: "up", q: "", wq: "", wf: "all", photos: {}, reply: null, edit: null, roster: [], pending: [], paused: [], classes: [], posts: [], asg: [], subs: [], grades: [], msgs: [], profile: null, channel: null };
+const St = { user: null, tab: "classes", room: null, rtab: "grades", chat: "teacher", feed: "all", dl: "up", q: "", wq: "", wf: "all", photos: {}, reply: null, edit: null, roster: [], pending: [], paused: [], groups: [], gmsgs: [], invite: null, classes: [], posts: [], asg: [], subs: [], grades: [], msgs: [], profile: null, channel: null };
 const myRoster = (cid) => St.roster.find((r) => r.class_id === cid);
 const clsOf = (id) => St.classes.find((c) => c.id === id);
 const seenKey = (cid) => `guro-seen-${St.user.id}-${cid}`;
@@ -136,7 +140,19 @@ async function loadAll() {
   St.photos = {};
   Object.assign(St, { classes: c.data, posts: p.data.filter((x) => !x.deleted), asg: a.data, subs: s.data, grades: g.data, msgs: m.data });
   saveOfflineAssignments(uid);
+  await loadGroups(ids);
+  if (St.user?.id !== uid) return;
   listen(ids);
+}
+
+// Group chats students start themselves. If the database doesn't have them yet, the rest of the app still loads.
+async function loadGroups(ids) {
+  const { data: gs, error } = await sb.from("student_groups").select("*").in("class_id", ids).order("created_at");
+  St.groups = error ? [] : gs || [];
+  if (!St.groups.length) { St.gmsgs = []; return; }
+  const { data: ms } = await sb.from("student_group_messages").select("*").in("group_id", St.groups.map((g) => g.id))
+    .order("created_at", { ascending: false }).limit(400);
+  St.gmsgs = tidyMsgs(ms || []);
 }
 
 function listen(ids) {
@@ -146,6 +162,11 @@ function listen(ids) {
     if (!St.msgs.some((x) => x.id === m.id)) return;
     St.msgs = St.msgs.map((x) => (x.id === m.id ? { ...x, ...m } : x));
     if (St.room === m.class_id && St.rtab === "chat") render();
+  });
+  for (const g of St.groups) St.channel.on("postgres_changes", { event: "INSERT", schema: "public", table: "student_group_messages", filter: `group_id=eq.${g.id}` }, ({ new: m }) => {
+    if (St.gmsgs.some((x) => x.id === m.id)) return;
+    St.gmsgs.push(m);
+    if (m.sender !== St.user.id && St.room && St.rtab === "chat" && St.chat === "group:" + m.group_id) render();
   });
   for (const id of ids) St.channel.on("postgres_changes", { event: "INSERT", schema: "public", table: "messages", filter: `class_id=eq.${id}` }, ({ new: m }) => {
     if (St.msgs.some((x) => x.id === m.id)) return;
@@ -388,14 +409,64 @@ function roomMaterials(c) {
 }
 function roomChat(c) {
   const r = myRoster(c.id);
+  if (St.chat.startsWith("group:") && !St.groups.some((g) => "group:" + g.id === St.chat && g.class_id === c.id)) St.chat = "groups";
+  if (St.chat === "groups") return groupList(c);
+  if (St.chat.startsWith("group:")) return groupChat(c, St.groups.find((g) => "group:" + g.id === St.chat));
   if (!St.photos[c.id]) { St.photos[c.id] = {}; sb.rpc("class_photos", { p_class: c.id }).then(({ data }) => { if (data?.length) { St.photos[c.id] = Object.fromEntries(data.map((x) => [x.user_id, x.avatar])); if (St.room === c.id && St.rtab === "chat") render(); } }); }
   const cleared = +(localStorage.getItem(clearKey(c.id)) || 0);
   const list = threadMsgs(c, r).filter((m) => new Date(m.created_at).getTime() > cleared);
   const locked = St.chat === "class" && c.chat_locked;
-  return `<div class="chathead"><div class="seg"><button data-chat="teacher" class="${St.chat === "teacher" ? "on" : ""}">${esc(c.teacher_name || "Teacher")}</button><button data-chat="class" class="${St.chat === "class" ? "on" : ""}">Class chat</button></div><button class="dots big" data-act="chatmenu" aria-label="Chat options">${svg("dots")}</button></div>
+  return `<div class="chathead"><div class="seg"><button data-chat="teacher" class="${St.chat === "teacher" ? "on" : ""}">${esc(c.teacher_name || "Teacher")}</button><button data-chat="class" class="${St.chat === "class" ? "on" : ""}">Class chat</button><button data-chat="groups">Groups</button></div><button class="dots big" data-act="chatmenu" aria-label="Chat options">${svg("dots")}</button></div>
   ${locked ? '<p class="small mute">Only your teacher can post here.</p>' : ""}
   <div class="msgs" id="msgs">${St.moreMsgs?.[c.id] ? `<button class="btn sm older" data-act="older">Show older messages</button>` : ""}${list.map((m) => msgHtml(m, c)).join("") || `<p class="empty">${cleared ? "You cleared this chat. New messages show here." : St.chat === "teacher" ? "Send your teacher a message. Only you and your teacher can see it." : "No messages in the class chat yet."}</p>`}</div>
   ${locked ? "" : `<div class="composer"><div class="cwrap">${composeBar(c)}<div class="crow"><input id="msgin" placeholder="${St.edit ? "Edit your message" : St.chat === "teacher" ? "Message your teacher" : "Message the class"}" autocomplete="off" value="${St.edit ? esc(St.msgs.find((x) => x.id === St.edit)?.body || "") : ""}"><button class="btn pri" data-act="send">${St.edit ? "Save" : "Send"}</button></div></div></div>`}`;
+}
+const chatSeg = (c) => `<div class="seg"><button data-chat="teacher">${esc(c.teacher_name || "Teacher")}</button><button data-chat="class">Class chat</button><button data-chat="groups" class="on">Groups</button></div>`;
+const groupLink = (g) => `${HERE}#group/${g.invite_token}`;
+// Class lists write "Cruz, Mark" or "Mark Cruz"; previews use the first name either way.
+const firstName = (n) => { const s = (n || "Classmate").trim(); return (s.includes(",") ? s.split(",")[1] : s).trim().split(/\s+/)[0] || "Classmate"; };
+function groupList(c) {
+  const gs = St.groups.filter((g) => g.class_id === c.id);
+  const last = (g) => St.gmsgs.filter((m) => m.group_id === g.id).slice(-1)[0];
+  const rows = gs.map((g) => ({ g, m: last(g) })).sort((a, b) => (b.m?.created_at || b.g.created_at).localeCompare(a.m?.created_at || a.g.created_at));
+  return `<div class="chathead">${chatSeg(c)}</div>
+  ${rows.length ? `<div class="glist">${rows.map(({ g, m }) => `<button class="grow" data-chat="group:${g.id}"><span class="gav">${svg("group")}</span><span class="gtx"><b>${esc(g.name)}</b><span>${m ? `${m.sender === St.user.id ? "You" : esc(firstName(m.sender_name))}: ${esc(m.body)}` : "No messages yet"}</span></span><small>${fmt(m?.created_at || g.created_at, { month: "short", day: "numeric" })}</small></button>`).join("")}</div>`
+    : `<div class="gempty">${svg("group")}<h3>Study with classmates</h3><p>Start a group chat for a project or review, then send its link to classmates in ${esc(c.code)}.</p></div>`}
+  <button class="btn pri wide" data-act="newgroup">${svg("plus")}New group</button>
+  <p class="small mute gnote">Only classmates in ${esc(c.code)} can join with a group's link. Your teacher can't see group chats.</p>`;
+}
+function groupChat(c, g) {
+  const list = St.gmsgs.filter((m) => m.group_id === g.id);
+  return `<div class="chathead"><button class="btn sm" data-chat="groups" aria-label="All groups">${svg("back")}Groups</button><b class="gtitle">${esc(g.name)}</b><button class="dots big" data-act="groupmenu" aria-label="Group options">${svg("dots")}</button></div>
+  <div class="msgs" id="msgs">${list.map((m) => gmsgHtml(m, c)).join("") || `<p class="empty">No messages yet. Say hi, or share the invite link from the ⋯ menu.</p>`}</div>
+  <div class="composer"><div class="cwrap"><div class="crow"><input id="gmsgin" placeholder="Message ${esc(g.name)}" autocomplete="off" maxlength="2000"><button class="btn pri" data-act="gsend">Send</button></div></div></div>`;
+}
+function gmsgHtml(m, c) {
+  const me = m.sender === St.user.id, who = me ? "You" : m.sender_name || "Classmate";
+  const pic = me ? St.profile?.avatar : (St.photos[c.id] || {})[m.sender];
+  return `<div class="mrow ${me ? "me" : ""}" data-gmid="${m.id}">${avatar(pic, me ? myName() : who, "sm")}<div class="bub ${me ? "me" : ""}">${me ? "" : `<div class="who">${esc(who)}</div>`}${esc(m.body)}<small>${fmt(m.created_at)}</small></div>${me ? `<button class="dots" data-act="gdelmsg" data-id="${m.id}" aria-label="Delete message">${svg("trash")}</button>` : ""}</div>`;
+}
+const curGroup = () => St.groups.find((g) => "group:" + g.id === St.chat);
+async function shareGroup(g) {
+  const c = clsOf(g.class_id), url = groupLink(g);
+  const text = `Join our group chat "${g.name}" for ${c?.code || "class"} on E-Pandu:`;
+  if (navigator.share) { try { await navigator.share({ title: g.name, text, url }); return; } catch (e) { if (e?.name === "AbortError") return; } }
+  try { await navigator.clipboard.writeText(`${text} ${url}`); notify("ok", "Invite link copied", `Send it to classmates in ${c?.code || "your class"}. Only they can join.`); }
+  catch { openSheet(`<h2>Invite link</h2><p class="small mute">Copy this link and send it to classmates in ${esc(c?.code || "your class")}.</p><input class="linkbox" readonly value="${esc(url)}" onfocus="this.select()">`); }
+}
+// An invite link opened in E-Pandu: show which group it is and let the student join. Signed-out students
+// see it right after they sign in.
+async function openInvite() {
+  const token = St.invite || sessionStorage.getItem("epandu-invite");
+  St.invite = null; sessionStorage.removeItem("epandu-invite");
+  if (!token || !St.user) return;
+  if (location.hash.startsWith("#group/")) history.replaceState(null, "", HERE + "#classes");
+  const { data, error } = await sb.rpc("student_group_invite", { p_token: token });
+  if (error) return notify("err", "Couldn't open the invite", errText(error), 7000);
+  const g = data?.[0];
+  if (!g) return;
+  if (g.joined) { location.hash = `class/${g.class_id}/chat`; St.chat = "group:" + g.group_id; return; }
+  openSheet(`<h2>Join ${esc(g.name)}?</h2><p class="small mute">${esc(g.class_code)} · ${esc(g.class_title)} · ${g.members} member${g.members === 1 ? "" : "s"}</p><p class="small">Only classmates in ${esc(g.class_code)} can join. Your teacher can't see group chats.</p><div class="form"><button class="btn pri wide" data-act="gjoin" data-token="${esc(token)}">Join group</button><button class="btn wide" data-act="closesheet">Not now</button></div>`);
 }
 const clearKey = (cid) => `guro-cleared-${St.user.id}-${cid}-${St.chat}`;
 const threadMsgs = (c, r) => St.msgs.filter((m) => m.class_id === c.id && (St.chat === "teacher" ? m.roster_id === r.id : !m.roster_id));
@@ -452,10 +523,11 @@ function render() {
 function route() {
   const h = location.hash.slice(1).split("/");
   St.reply = null; St.edit = null; closeMenus();
+  if (h[0] === "group" && h[1]) { St.invite = h[1]; sessionStorage.setItem("epandu-invite", h[1]); St.room = null; St.tab = "classes"; return; }
   if (h[0] === "class" && h[1]) { if (St.room !== h[1]) { St.wq = ""; St.wf = "all"; } St.tab = "classes"; St.room = h[1]; St.rtab = ["grades", "work", "materials", "chat"].includes(h[2]) ? h[2] : "grades"; }
   else { St.room = null; St.tab = ["classes", "news", "profile", "offline"].includes(h[0]) ? h[0] : "classes"; }
 }
-addEventListener("hashchange", () => { document.querySelectorAll("#toasts .nt.err").forEach((n) => n.remove()); route(); if (St.user) { render(); if (!(St.room && St.rtab === "chat")) scrollTo(0, 0); } });
+addEventListener("hashchange", () => { document.querySelectorAll("#toasts .nt.err").forEach((n) => n.remove()); route(); if (St.user && St.invite) void openInvite().then(render); if (St.user) { render(); if (!(St.room && St.rtab === "chat")) scrollTo(0, 0); } });
 
 // Files open inside E-Pandu: pictures and PDFs show in a viewer; other files download with their real name.
 const VIEW = { url: null };
@@ -666,6 +738,7 @@ function authScreen() {
       if (!r.data.session) return checkEmail(email, false);
       St.user = r.data.user;
       await loadAll(); render();
+      await openInvite(); render();
       void sendQueuedWork();
       notify("ok", mode === "up" ? "Account created" : "Welcome back!", mode === "up" ? "Now join your class with its code." : "");
     });
@@ -770,6 +843,83 @@ document.addEventListener("click", async (e) => {
     case "clearchat": return openSheet(`<h2>Delete this chat?</h2><p class="small mute">The messages are removed from your view. ${St.chat === "teacher" ? "Your teacher" : "Your classmates and teacher"} still see them. New messages will still show.</p><div class="form"><button class="btn wide danger" data-act="clearchatok">Delete chat</button><button class="btn wide" data-act="closesheet">Cancel</button></div>`);
     case "clearchatok": localStorage.setItem(clearKey(St.room), String(Date.now())); closeSheet(); render(); return notify("ok", "Chat deleted", "Only from your view.");
     case "reload": return location.reload();
+    case "newgroup": return openSheet(`<h2>New group chat</h2><p class="small mute">For ${esc(clsOf(St.room)?.code || "this class")}. You'll get a link to send to classmates.</p><form id="gnew" class="form" novalidate><label>Group name<input id="g_name" maxlength="60" placeholder="e.g. Thesis group" autocomplete="off"></label><button class="btn pri wide" data-act="gcreate">Create group</button></form>`);
+    case "gcreate": {
+      e.preventDefault();
+      const name = $("g_name").value.trim();
+      if (!name) { $("g_name").classList.add("bad"); return notify("err", "Give your group a name"); }
+      return busy(t, "Creating", async () => {
+        const { data, error } = await sb.rpc("create_student_group", { p_class: St.room, p_name: name });
+        if (error) throw error;
+        St.groups.push(data); St.chat = "group:" + data.id; listen(St.classes.map((c) => c.id));
+        render();
+        openSheet(`<h2>Invite classmates</h2><p class="small mute">Send this link to classmates in ${esc(clsOf(data.class_id)?.code || "your class")}. Only they can join.</p><input class="linkbox" readonly value="${esc(groupLink(data))}" onfocus="this.select()"><div class="form"><button class="btn pri wide" data-act="ginvite">${svg("share")}Share invite link</button><button class="btn wide" data-act="closesheet">Later</button></div>`);
+        notify("ok", "Group created", data.name);
+      });
+    }
+    case "ginvite": { const g = curGroup(); closeSheet(); return g && shareGroup(g); }
+    case "gjoin": return busy(t, "Joining", async () => {
+      const { data: gid, error } = await sb.rpc("join_student_group", { p_token: d.token });
+      if (error) throw error;
+      await loadGroups(St.classes.map((c) => c.id)); listen(St.classes.map((c) => c.id));
+      const g = St.groups.find((x) => x.id === gid);
+      closeSheet();
+      if (!g) return notify("err", "Couldn't open the group", "Refresh and try again.");
+      St.chat = "group:" + g.id; location.hash = `class/${g.class_id}/chat`; render();
+      notify("ok", `You joined ${g.name}`);
+    });
+    case "groupmenu": {
+      const g = curGroup(), c = clsOf(St.room); if (!g) return;
+      const mine = g.owner === St.user.id;
+      return openSheet(`<h2>${esc(g.name)}</h2><p class="small mute">${esc(c.code)} · ${esc(c.title)}</p><div class="form"><button class="btn wide" data-act="ginvite">${svg("share")}Share invite link</button><button class="btn wide" data-act="gmembers">${svg("group")}Members</button>${mine ? `<button class="btn wide" data-act="greset">${svg("link")}Make a new link</button>` : ""}<button class="btn wide" data-act="refresh">${svg("refresh")}Check for new messages</button><button class="btn wide danger" data-act="gleave">${svg("leave")}Leave group</button>${mine ? `<button class="btn wide danger" data-act="gdelete">${svg("trash")}Delete group</button>` : ""}</div>`);
+    }
+    case "gmembers": return busy(t, "Loading", async () => {
+      const g = curGroup(); const { data, error } = await sb.rpc("student_group_members_list", { p_group: g.id });
+      if (error) throw error;
+      const mine = g.owner === St.user.id;
+      openSheet(`<h2>Members</h2><p class="small mute">${data.length} in ${esc(g.name)}</p><div class="mlist">${data.map((x) => `<div class="mline"><span class="avatar sm">${esc(initials(x.name))}</span><span>${esc(x.user_id === St.user.id ? "You" : x.name)}${x.is_owner ? ' <span class="tag">Started the group</span>' : ""}</span>${mine && !x.is_owner ? `<button class="btn sm danger" data-act="gremove" data-user="${x.user_id}" data-name="${esc(x.name)}">Remove</button>` : ""}</div>`).join("")}</div>`);
+    });
+    case "gremove": return openSheet(`<h2>Remove ${esc(d.name)}?</h2><p class="small mute">They leave the group and can't rejoin with its link.</p><div class="form"><button class="btn wide danger" data-act="gremoveok" data-user="${esc(d.user)}">Remove</button><button class="btn wide" data-act="closesheet">Cancel</button></div>`);
+    case "gremoveok": return busy(t, "Removing", async () => {
+      const { error } = await sb.rpc("remove_student_group_member", { p_group: curGroup().id, p_user: d.user });
+      if (error) throw error;
+      closeSheet(); notify("ok", "Member removed");
+    });
+    case "greset": return openSheet(`<h2>Make a new link?</h2><p class="small mute">The old link stops working. People already in the group stay in it.</p><div class="form"><button class="btn pri wide" data-act="gresetok">Make a new link</button><button class="btn wide" data-act="closesheet">Cancel</button></div>`);
+    case "gresetok": return busy(t, "Changing", async () => {
+      const g = curGroup(); const { data, error } = await sb.rpc("reset_student_group_link", { p_group: g.id });
+      if (error) throw error;
+      g.invite_token = data; closeSheet(); notify("ok", "New link made", "The old link no longer works.");
+      return shareGroup(g);
+    });
+    case "gleave": { const g = curGroup(); return openSheet(`<h2>Leave ${esc(g.name)}?</h2><p class="small mute">${g.owner === St.user.id ? "Another member takes over the group. " : ""}You can rejoin later with its link.</p><div class="form"><button class="btn wide danger" data-act="gleaveok">Leave group</button><button class="btn wide" data-act="closesheet">Cancel</button></div>`); }
+    case "gleaveok": return busy(t, "Leaving", async () => {
+      const g = curGroup(); const { error } = await sb.rpc("leave_student_group", { p_group: g.id });
+      if (error) throw error;
+      St.groups = St.groups.filter((x) => x.id !== g.id); St.chat = "groups"; closeSheet(); render(); notify("ok", `You left ${g.name}`);
+    });
+    case "gdelete": { const g = curGroup(); return openSheet(`<h2>Delete ${esc(g.name)}?</h2><p class="small mute">The group and all its messages are deleted for everyone. This can't be undone.</p><div class="form"><button class="btn wide danger" data-act="gdeleteok">Delete group</button><button class="btn wide" data-act="closesheet">Cancel</button></div>`); }
+    case "gdeleteok": return busy(t, "Deleting", async () => {
+      const g = curGroup(); const { error } = await sb.rpc("delete_student_group", { p_group: g.id });
+      if (error) throw error;
+      St.groups = St.groups.filter((x) => x.id !== g.id); St.gmsgs = St.gmsgs.filter((m) => m.group_id !== g.id); St.chat = "groups"; closeSheet(); render(); notify("ok", "Group deleted");
+    });
+    case "gsend": {
+      const body = $("gmsgin").value.trim(), g = curGroup();
+      if (!body || !g) return;
+      return busy(t, "", async () => {
+        const { data, error } = await sb.from("student_group_messages").insert({ group_id: g.id, body }).select().single();
+        if (error) throw error;
+        if (!St.gmsgs.some((x) => x.id === data.id)) St.gmsgs.push(data);
+        render(); $("gmsgin")?.focus();
+      });
+    }
+    case "gdelmsg": return openSheet(`<h2>Delete this message?</h2><p class="small mute">It's removed for everyone in the group.</p><div class="form"><button class="btn wide danger" data-act="gdelmsgok" data-id="${esc(d.id)}">Delete</button><button class="btn wide" data-act="closesheet">Cancel</button></div>`);
+    case "gdelmsgok": return busy(t, "Deleting", async () => {
+      const { error } = await sb.from("student_group_messages").delete().eq("id", d.id);
+      if (error) throw error;
+      St.gmsgs = St.gmsgs.filter((m) => m.id !== d.id); closeSheet(); render();
+    });
     case "join": {
       const code = $("j_code").value.trim(), no = $("j_no").value.trim();
       if (!code) { $("j_code").classList.add("bad"); return notify("err", "Enter the class code"); }
@@ -910,6 +1060,7 @@ document.addEventListener("change", async (e) => {
 });
 document.addEventListener("keydown", (e) => {
   if (e.target.id === "msgin" && e.key === "Enter") { e.preventDefault(); document.querySelector("[data-act=send]")?.click(); }
+  if (e.target.id === "gmsgin" && e.key === "Enter") { e.preventDefault(); document.querySelector("[data-act=gsend]")?.click(); }
   if (e.key === "Escape") { closeSheet(); closeMenus(); if (St.reply || St.edit) { St.reply = null; St.edit = null; render(); } }
 });
 
@@ -995,7 +1146,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) chec
   const th = localStorage.getItem("guro-student-theme");
   if (th) document.documentElement.classList.add(th);
   const kind = LANDING.hash.get("type"), forTeacher = LANDING.q.get("for") === "teacher";
-  const keepHash = /^#(classes|news|profile|offline|class\/)/.test(location.hash) ? location.hash : "";
+  const keepHash = /^#(classes|news|profile|offline|class\/|group\/)/.test(location.hash) ? location.hash : "";
   const { data } = await sb.auth.getSession();
   if (location.search || (location.hash && !keepHash)) history.replaceState(null, "", HERE + keepHash);
   route();
@@ -1011,6 +1162,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) chec
   if (St.user && navigator.onLine) { try { await loadAll(); } catch (e) { notify("err", "Couldn't load your classes", errText(e), 7000); } }
   if (St.user && !navigator.onLine) { St.room = null; St.tab = "offline"; }
   render();
+  if (St.user && navigator.onLine) await openInvite().then(render);
   void sendQueuedWork();
   if (kind === "signup" && St.user) notify("ok", "Email confirmed", "Your account is ready. Now join your class with its code.", 6000);
   if (St.user) { const soon = dueSoon().sort((a, b) => a.due - b.due); if (soon[0]) setTimeout(() => notify("info", `${soon[0].a.title} is due ${relDue(soon[0].due)}`, `${soon[0].c.code}${soon.length > 1 ? ` · and ${soon.length - 1} more due soon` : ""}`, 7000), 900); }

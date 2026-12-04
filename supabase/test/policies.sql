@@ -267,6 +267,119 @@ end $$;
 update public.messages set deleted = true where id = '50000000-0000-0000-0000-000000000001';
 do $$ begin if (select body from public.messages where id = '50000000-0000-0000-0000-000000000001') <> 'Message deleted' then raise exception 'FAIL: deleted text kept'; end if; end $$;
 select 'CHAT CHECKS PASSED' as result;
+
+-- Student group chats: classmates join by link; only members read them, not the teacher or other classes.
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000b', 'teacher@b.com');
+insert into public.roster (id, class_id, student_no, name) values ('20000000-0000-0000-0000-0000000000b2', '10000000-0000-0000-0000-0000000000b1', '2026-777', 'Cruz, Mark');
+select pg_temp.as_user('00000000-0000-0000-0000-000000000002', 'stu2@x.com');
+select public.join_class('B5B-777', '2026-777') is not null;
+-- Not approved yet: can't start a group.
+do $$ begin
+  begin perform public.create_student_group('10000000-0000-0000-0000-0000000000b1', 'Too early'); raise exception 'FAIL: unapproved student started a group';
+  exception when raise_exception then if sqlerrm like 'FAIL%' then raise; end if; end;
+end $$;
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000b', 'teacher@b.com');
+update public.roster set approved = true where id = '20000000-0000-0000-0000-0000000000b2';
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001', 'stu1@x.com');
+do $$ begin
+  begin insert into public.student_groups (class_id, name, owner) values ('10000000-0000-0000-0000-0000000000b1', 'Direct', auth.uid()); raise exception 'FAIL: group made without the function';
+  exception when insufficient_privilege then null; end;
+  begin perform public.create_student_group('10000000-0000-0000-0000-000000000001', 'Wrong class'); raise exception 'FAIL: group started in a class the student isn''t in';
+  exception when raise_exception then if sqlerrm like 'FAIL%' then raise; end if; end;
+  begin perform public.create_student_group('10000000-0000-0000-0000-0000000000b1', '   '); raise exception 'FAIL: group without a name';
+  exception when raise_exception then if sqlerrm like 'FAIL%' then raise; end if; end;
+end $$;
+create temp table g as select * from public.create_student_group('10000000-0000-0000-0000-0000000000b1', '  Thesis group  ');
+grant select on g to authenticated;
+do $$ begin if (select name from g) <> 'Thesis group' then raise exception 'FAIL: group name not trimmed'; end if; end $$;
+insert into public.student_group_messages (group_id, body, sender_name, sender) select id, 'Meet at 3?', 'The teacher', '00000000-0000-0000-0000-00000000000b' from g;
+do $$ begin
+  if (select sender_name from public.student_group_messages) <> 'Bea Bautista' then raise exception 'FAIL: group message name can be faked'; end if;
+  if (select sender from public.student_group_messages) <> auth.uid() then raise exception 'FAIL: group message sender can be faked'; end if;
+end $$;
+-- A student in another class (teacher A) can't see, preview or join the group, even with the link.
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a', 'teacher@a.com');
+do $$ begin
+  if (select count(*) from public.student_groups) + (select count(*) from public.student_group_messages) <> 0 then raise exception 'FAIL: outsider sees a group'; end if;
+  begin perform public.student_group_invite((select invite_token from g)); raise exception 'FAIL: outsider previewed an invite';
+  exception when raise_exception then if sqlerrm like 'FAIL%' then raise; end if; end;
+  begin perform public.join_student_group((select invite_token from g)); raise exception 'FAIL: outsider joined with the link';
+  exception when raise_exception then if sqlerrm like 'FAIL%' then raise; end if; end;
+end $$;
+-- The class teacher can't read students' group chats.
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000b', 'teacher@b.com');
+do $$ begin if (select count(*) from public.student_group_messages) + (select count(*) from public.student_groups) <> 0 then raise exception 'FAIL: teacher reads a student group'; end if; end $$;
+-- A classmate previews and joins with the link, then reads and posts.
+select pg_temp.as_user('00000000-0000-0000-0000-000000000002', 'stu2@x.com');
+do $$ begin
+  if (select count(*) from public.student_group_messages) <> 0 then raise exception 'FAIL: classmate reads before joining'; end if;
+  if (select members from public.student_group_invite((select invite_token from g))) <> 1 then raise exception 'FAIL: invite preview wrong'; end if;
+  perform public.join_student_group((select invite_token from g));
+  perform public.join_student_group((select invite_token from g));
+  if (select count(*) from public.student_group_messages) <> 1 then raise exception 'FAIL: member can''t read the group'; end if;
+  if (select count(*) from public.student_group_members_list((select id from g))) <> 2 then raise exception 'FAIL: members list wrong'; end if;
+  begin perform public.reset_student_group_link((select id from g)); raise exception 'FAIL: member reset the link';
+  exception when raise_exception then if sqlerrm like 'FAIL%' then raise; end if; end;
+  begin perform public.remove_student_group_member((select id from g), '00000000-0000-0000-0000-000000000001'); raise exception 'FAIL: member removed the owner';
+  exception when raise_exception then if sqlerrm like 'FAIL%' then raise; end if; end;
+end $$;
+insert into public.student_group_messages (group_id, body) select id, 'Yes, library.' from g;
+delete from public.student_group_messages where body = 'Meet at 3?';
+do $$ begin if (select count(*) from public.student_group_messages) <> 2 then raise exception 'FAIL: member deleted someone else''s message'; end if; end $$;
+-- The owner removes the classmate, who then can't read or rejoin with the same link.
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001', 'stu1@x.com');
+select public.remove_student_group_member((select id from g), '00000000-0000-0000-0000-000000000002');
+select pg_temp.as_user('00000000-0000-0000-0000-000000000002', 'stu2@x.com');
+do $$ begin
+  if (select count(*) from public.student_group_messages) <> 0 then raise exception 'FAIL: removed member still reads'; end if;
+  begin perform public.join_student_group((select invite_token from g)); raise exception 'FAIL: removed member rejoined';
+  exception when raise_exception then if sqlerrm like 'FAIL%' then raise; end if; end;
+end $$;
+-- A reset link replaces the old one.
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001', 'stu1@x.com');
+do $$ declare fresh text := public.reset_student_group_link((select id from g)); begin
+  if fresh = (select invite_token from g) then raise exception 'FAIL: link not changed'; end if;
+  begin perform public.student_group_invite((select invite_token from g)); raise exception 'FAIL: old link still works';
+  exception when raise_exception then if sqlerrm like 'FAIL%' then raise; end if; end;
+end $$;
+-- When the class is paused, its groups close too.
+reset role;
+update public.teachers set polar_paid_until = null, paid_until = null, trial_ends = now() - interval '1 day', polar_trial_ends = null where email = 'teacher@b.com';
+set role authenticated;
+do $$ begin if (select count(*) from public.student_group_messages) <> 0 then raise exception 'FAIL: group open while class is paused'; end if; end $$;
+reset role;
+update public.teachers set paid_until = now() + interval '1 month' where email = 'teacher@b.com';
+set role authenticated;
+-- The last member leaving closes the group.
+select public.leave_student_group((select id from g));
+reset role;
+do $$ begin if exists (select 1 from public.student_groups) then raise exception 'FAIL: empty group not closed'; end if; end $$;
+set role authenticated;
+select 'GROUP CHAT CHECKS PASSED' as result;
+
+-- Admin tools: moving a teacher to Basic ends paid time added by hand but not a Polar subscription;
+-- a fresh trial is 30 days; notes are admin-only.
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000b', 'teacher@b.com');
+do $$ begin
+  begin perform public.admin_set_note(auth.uid(), 'VIP'); raise exception 'FAIL: teacher changed a note';
+  exception when raise_exception then if sqlerrm like 'FAIL%' then raise; end if; end;
+end $$;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000ad', 'areedzgonzales@gmail.com');
+reset role;
+update public.teachers set polar_paid_until = now() + interval '20 days' where email = 'teacher@b.com';
+set role authenticated;
+select public.admin_set_plan((select id from public.admin_teachers() where email = 'teacher@b.com'), 'free') is not null;
+do $$ begin
+  if (select manual_paid_until from public.admin_teachers() where email = 'teacher@b.com') is not null then raise exception 'FAIL: Basic kept manual paid time'; end if;
+  if not (select active from public.admin_teachers() where email = 'teacher@b.com') then raise exception 'FAIL: Basic ended a Polar subscription'; end if;
+end $$;
+select public.admin_set_plan((select id from public.admin_teachers() where email = 'teacher@a.com'), 'trial') is not null;
+select public.admin_set_note((select id from public.admin_teachers() where email = 'teacher@a.com'), 'Pilot school');
+do $$ begin
+  if (select abs(extract(epoch from (trial_ends - now() - interval '30 days'))) from public.admin_teachers() where email = 'teacher@a.com') > 60 then raise exception 'FAIL: admin trial is not 30 days'; end if;
+  if (select note from public.admin_teachers() where email = 'teacher@a.com') <> 'Pilot school' then raise exception 'FAIL: note not saved'; end if;
+end $$;
+select 'ADMIN CHECKS PASSED' as result;
 -- Phone notifications: a device is saved for the signed-in student only, and others can't see it.
 select pg_temp.as_user('00000000-0000-0000-0000-000000000001', 'stu1@x.com');
 select public.save_push_sub('https://push.example/abc', 'key', 'auth');

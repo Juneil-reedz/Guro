@@ -471,9 +471,12 @@ drop policy if exists "admin marks feedback" on public.feedback;
 create policy "admin marks feedback" on public.feedback for update using (public.is_admin());
 
 -- ---------- administrator tools ----------
+-- Returns more columns than before, so the old version is dropped first.
+drop function if exists public.admin_teachers();
 create or replace function public.admin_teachers() returns table (
   id uuid, email text, name text, school text, plan text, trial_ends timestamptz, paid_until timestamptz,
-  active boolean, classes bigint, students bigint, created_at timestamptz, last_seen timestamptz, note text)
+  active boolean, classes bigint, students bigint, created_at timestamptz, last_seen timestamptz, note text,
+  polar_trial_ends timestamptz, polar_trial_cancels boolean, polar_customer boolean, manual_paid_until timestamptz)
 language plpgsql stable security definer set search_path = public as $$
 begin
   if not public.is_admin() then raise exception 'Only the administrator can see this.'; end if;
@@ -483,11 +486,14 @@ begin
       t.trial_ends, greatest(t.paid_until, t.polar_paid_until), public.teacher_active(t.id),
       (select count(*) from public.classes c where c.teacher_id = t.id and not c.archived),
       (select count(*) from public.roster r join public.classes c on c.id = r.class_id where c.teacher_id = t.id and r.student_user is not null),
-      t.created_at, t.last_seen, t.note
+      t.created_at, t.last_seen, t.note,
+      t.polar_trial_ends, t.polar_trial_cancels, t.polar_customer_id is not null, t.paid_until
     from public.teachers t order by t.created_at desc;
 end $$;
 
--- Adds paid months (from today, or from the current end if still paid), or sets the plan.
+-- 'paid' adds months (from today, or from the current end if still paid). 'trial' gives a fresh 30-day free trial.
+-- 'free' moves the teacher to Basic: it ends manually added paid time and any free trial. A Polar subscription
+-- is managed in Polar and isn't changed here.
 create or replace function public.admin_set_plan(p_teacher uuid, p_plan text, p_months int default 0, p_note text default null) returns public.teachers
 language plpgsql security definer set search_path = public as $$
 declare r public.teachers;
@@ -497,11 +503,23 @@ begin
   update public.teachers set
     plan = p_plan,
     paid_until = case when p_plan = 'paid' and p_months > 0
-      then greatest(now(), coalesce(paid_until, now())) + make_interval(months => p_months) else paid_until end,
+      then greatest(now(), coalesce(paid_until, now())) + make_interval(months => p_months)
+      when p_plan = 'free' then null else paid_until end,
+    trial_started_at = case when p_plan = 'trial' then coalesce(trial_started_at, now()) else trial_started_at end,
+    trial_ends = case when p_plan = 'trial' then now() + interval '30 days' when p_plan = 'free' then null else trial_ends end,
+    trial_reminder_sent_at = case when p_plan = 'trial' then null else trial_reminder_sent_at end,
     note = coalesce(p_note, note)
   where id = p_teacher returning * into r;
   if not found then raise exception 'Teacher not found.'; end if;
   return r;
+end $$;
+
+create or replace function public.admin_set_note(p_teacher uuid, p_note text) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_admin() then raise exception 'Only the administrator can change notes.'; end if;
+  update public.teachers set note = left(coalesce(p_note, ''), 500) where id = p_teacher;
+  if not found then raise exception 'Teacher not found.'; end if;
 end $$;
 
 -- Gives or removes free access chosen by the administrator. It is separate from Basic, trials and payments.
@@ -668,13 +686,198 @@ create index if not exists push_sent_time_idx on public.push_sent (sent_at);
 create index if not exists feedback_time_idx on public.feedback (created_at desc);
 create index if not exists profiles_updated_idx on public.profiles (updated_at);
 
+-- ---------- student group chats ----------
+-- Students can start their own group chats in a class and invite classmates with a link. Only the students in
+-- a group can read it, not the teacher. Joining needs the link and an approved place in the same class, so a
+-- leaked link lets no one else in. A student who leaves the class, or whose class is paused or archived, loses
+-- access to its groups too.
+create table if not exists public.student_groups (
+  id uuid primary key default gen_random_uuid(),
+  class_id uuid not null references public.classes (id) on delete cascade,
+  name text not null check (length(btrim(name)) between 1 and 60),
+  owner uuid not null references auth.users (id) on delete cascade,
+  invite_token text not null unique default replace(gen_random_uuid()::text, '-', ''),
+  created_at timestamptz not null default now()
+);
+create table if not exists public.student_group_members (
+  group_id uuid not null references public.student_groups (id) on delete cascade,
+  user_id uuid not null references auth.users (id) on delete cascade,
+  joined_at timestamptz not null default now(),
+  primary key (group_id, user_id)
+);
+create table if not exists public.student_group_messages (
+  id uuid primary key default gen_random_uuid(),
+  group_id uuid not null references public.student_groups (id) on delete cascade,
+  sender uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  sender_name text not null default '',
+  body text not null check (length(body) between 1 and 2000),
+  created_at timestamptz not null default now()
+);
+-- Students the group's owner removed. They can't rejoin with the link.
+create table if not exists public.student_group_removed (
+  group_id uuid not null references public.student_groups (id) on delete cascade,
+  user_id uuid not null references auth.users (id) on delete cascade,
+  primary key (group_id, user_id)
+);
+alter table public.student_group_removed enable row level security;
+create index if not exists student_groups_class_idx on public.student_groups (class_id);
+create index if not exists student_group_members_user_idx on public.student_group_members (user_id);
+create index if not exists student_group_messages_group_idx on public.student_group_messages (group_id, created_at);
+alter table public.student_groups enable row level security;
+alter table public.student_group_members enable row level security;
+alter table public.student_group_messages enable row level security;
+
+create or replace function public.in_group(g uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.student_group_members m join public.student_groups s on s.id = m.group_id
+    where m.group_id = g and m.user_id = auth.uid() and public.in_class(s.class_id));
+$$;
+
+drop policy if exists "members read groups" on public.student_groups;
+create policy "members read groups" on public.student_groups for select using (public.in_group(id));
+drop policy if exists "members read members" on public.student_group_members;
+create policy "members read members" on public.student_group_members for select using (public.in_group(group_id));
+drop policy if exists "members read group messages" on public.student_group_messages;
+create policy "members read group messages" on public.student_group_messages for select using (public.in_group(group_id));
+drop policy if exists "members send group messages" on public.student_group_messages;
+create policy "members send group messages" on public.student_group_messages for insert
+  with check (sender = (select auth.uid()) and public.in_group(group_id));
+drop policy if exists "delete own group messages" on public.student_group_messages;
+create policy "delete own group messages" on public.student_group_messages for delete using (sender = (select auth.uid()));
+
+-- The sender and their name come from the class list, so nobody can post as someone else.
+create or replace function public.guard_group_message() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  new.sender := auth.uid();
+  new.created_at := now();
+  select r.name into new.sender_name from public.roster r join public.student_groups s on s.class_id = r.class_id
+    where s.id = new.group_id and r.student_user = auth.uid() and not r.removed limit 1;
+  new.sender_name := coalesce(new.sender_name, '');
+  return new;
+end $$;
+drop trigger if exists guard_group_message on public.student_group_messages;
+create trigger guard_group_message before insert on public.student_group_messages for each row execute function public.guard_group_message();
+
+create or replace function public.create_student_group(p_class uuid, p_name text) returns public.student_groups
+language plpgsql security definer set search_path = public as $$
+declare g public.student_groups; n text := btrim(coalesce(p_name, ''));
+begin
+  if not public.in_class(p_class) then raise exception 'You can only start a group in a class you''re in.'; end if;
+  if n = '' then raise exception 'Give your group a name.'; end if;
+  if length(n) > 60 then raise exception 'Use a group name of 60 characters or fewer.'; end if;
+  if (select count(*) from public.student_groups x where x.class_id = p_class and x.owner = auth.uid()) >= 10 then
+    raise exception 'You can start up to 10 groups in one class.'; end if;
+  insert into public.student_groups (class_id, name, owner) values (p_class, n, auth.uid()) returning * into g;
+  insert into public.student_group_members (group_id, user_id) values (g.id, auth.uid());
+  return g;
+end $$;
+
+-- What an invite link opens. Only students in the group's class learn which group it is.
+create or replace function public.student_group_invite(p_token text)
+returns table (group_id uuid, name text, class_id uuid, class_code text, class_title text, members int, joined boolean)
+language plpgsql stable security definer set search_path = public as $$
+declare g public.student_groups;
+begin
+  select * into g from public.student_groups x where x.invite_token = btrim(coalesce(p_token, ''));
+  if not found then raise exception 'This invite link no longer works. Ask for a new one.'; end if;
+  if not public.in_class(g.class_id) then
+    raise exception 'This invite is for students in another class. Join that class first, then open the link again.'; end if;
+  return query select g.id, g.name, g.class_id, c.code, c.title,
+    (select count(*)::int from public.student_group_members m where m.group_id = g.id),
+    exists (select 1 from public.student_group_members m where m.group_id = g.id and m.user_id = auth.uid())
+  from public.classes c where c.id = g.class_id;
+end $$;
+
+create or replace function public.join_student_group(p_token text) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare g public.student_groups;
+begin
+  select * into g from public.student_groups x where x.invite_token = btrim(coalesce(p_token, ''));
+  if not found then raise exception 'This invite link no longer works. Ask for a new one.'; end if;
+  if not public.in_class(g.class_id) then
+    raise exception 'This invite is for students in another class. Join that class first, then open the link again.'; end if;
+  if exists (select 1 from public.student_group_removed x where x.group_id = g.id and x.user_id = auth.uid()) then
+    raise exception 'You were removed from this group, so its link doesn''t work for you.'; end if;
+  if not exists (select 1 from public.student_group_members m where m.group_id = g.id and m.user_id = auth.uid())
+     and (select count(*) from public.student_group_members m where m.group_id = g.id) >= 100 then
+    raise exception 'This group is full. It can have up to 100 members.'; end if;
+  insert into public.student_group_members (group_id, user_id) values (g.id, auth.uid()) on conflict do nothing;
+  return g.id;
+end $$;
+
+create or replace function public.student_group_members_list(p_group uuid)
+returns table (user_id uuid, name text, is_owner boolean, joined_at timestamptz)
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if not public.in_group(p_group) then raise exception 'You''re not in this group.'; end if;
+  return query select m.user_id, coalesce(r.name, 'Former classmate'), m.user_id = g.owner, m.joined_at
+  from public.student_group_members m join public.student_groups g on g.id = m.group_id
+  left join public.roster r on r.class_id = g.class_id and r.student_user = m.user_id and not r.removed
+  where m.group_id = p_group order by (m.user_id = g.owner) desc, m.joined_at;
+end $$;
+
+-- Leaving: the group passes to the longest-standing member, or closes when the last one leaves.
+create or replace function public.leave_student_group(p_group uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare next_owner uuid;
+begin
+  delete from public.student_group_members m where m.group_id = p_group and m.user_id = auth.uid();
+  if not found then return; end if;
+  if exists (select 1 from public.student_groups g where g.id = p_group and g.owner = auth.uid()) then
+    select m.user_id into next_owner from public.student_group_members m where m.group_id = p_group order by m.joined_at limit 1;
+    if next_owner is null then delete from public.student_groups g where g.id = p_group;
+    else update public.student_groups g set owner = next_owner where g.id = p_group; end if;
+  end if;
+end $$;
+
+create or replace function public.own_student_group(p_group uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select public.in_group(p_group) and exists (select 1 from public.student_groups g where g.id = p_group and g.owner = auth.uid());
+$$;
+
+create or replace function public.remove_student_group_member(p_group uuid, p_user uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.own_student_group(p_group) then raise exception 'Only the person who started the group can remove members.'; end if;
+  if p_user = auth.uid() then raise exception 'To leave your own group, choose Leave group.'; end if;
+  delete from public.student_group_members m where m.group_id = p_group and m.user_id = p_user;
+  insert into public.student_group_removed (group_id, user_id) values (p_group, p_user) on conflict do nothing;
+end $$;
+
+-- A new link stops the old one from working, for example after it was shared too widely.
+create or replace function public.reset_student_group_link(p_group uuid) returns text
+language plpgsql security definer set search_path = public as $$
+declare t text;
+begin
+  if not public.own_student_group(p_group) then raise exception 'Only the person who started the group can change its link.'; end if;
+  update public.student_groups g set invite_token = replace(gen_random_uuid()::text, '-', '') where g.id = p_group returning g.invite_token into t;
+  return t;
+end $$;
+
+create or replace function public.delete_student_group(p_group uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.own_student_group(p_group) then raise exception 'Only the person who started the group can delete it.'; end if;
+  delete from public.student_groups g where g.id = p_group;
+end $$;
+
+grant execute on function public.in_group(uuid), public.own_student_group(uuid), public.create_student_group(uuid, text),
+  public.student_group_invite(text), public.join_student_group(text), public.student_group_members_list(uuid),
+  public.leave_student_group(uuid), public.remove_student_group_member(uuid, uuid), public.reset_student_group_link(uuid),
+  public.delete_student_group(uuid) to authenticated;
+
 -- ---------- live chat ----------
 do $$ begin
   if exists (select 1 from pg_publication where pubname = 'supabase_realtime')
      and not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and tablename = 'messages') then
     alter publication supabase_realtime add table public.messages;
   end if;
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime')
+     and not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and tablename = 'student_group_messages') then
+    alter publication supabase_realtime add table public.student_group_messages;
+  end if;
 end $$;
 
 grant execute on function public.ensure_teacher(text, text), public.join_class(text, text), public.my_pending(), public.my_paused_classes(), public.teacher_student_photos(timestamptz), public.class_photos(uuid), public.save_push_sub(text, text, text), public.admin_teachers(),
-  public.admin_set_plan(uuid, text, int, text), public.admin_set_complimentary(uuid, boolean, text), public.teacher_active(uuid), public.is_admin() to authenticated;
+  public.admin_set_plan(uuid, text, int, text), public.admin_set_complimentary(uuid, boolean, text), public.admin_set_note(uuid, text), public.teacher_active(uuid), public.is_admin() to authenticated;

@@ -10,6 +10,8 @@ const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
 const jwt = `${b64({ alg: "HS256", typ: "JWT" })}.${b64({ sub: "u1", email: "bea@x.com", exp: Math.floor(Date.now() / 1000) + 3600, role: "authenticated" })}.sig`;
 const user = { id: "u1", email: "bea@x.com", aud: "authenticated", role: "authenticated" };
 const C = "c1", R = "r1";
+// Group chats: one the student will create, and one a classmate invites her to with a link.
+let groups = [], gmsgs = [], invited = { id: "g2", class_id: C, name: "Review buddies", owner: "u2", invite_token: "tok-review", created_at: new Date(Date.now() - 86400e3).toISOString() };
 let joined = false, paused = false, subs = [], msgs = [{ id: "m1", class_id: C, roster_id: R, sender: "t1", sender_name: "Prof. Santos", from_teacher: true, body: "Hi Bea, please see me after class.", created_at: new Date(Date.now() - 3600e3).toISOString() }];
 await p.route("**/*supabase.co/**", async (route) => {
   const u = new URL(route.request().url()), path = u.pathname, m = route.request().method();
@@ -19,6 +21,18 @@ await p.route("**/*supabase.co/**", async (route) => {
   if (path.includes("/auth/v1/logout")) return route.fulfill({ status: 204 });
   if (path.endsWith("/rpc/join_class")) { const body = JSON.parse(route.request().postData()); if (body.p_student_no !== "2026-001") return json({ message: "Your student number is not on this class list yet. Ask your teacher to add you." }, 400); joined = true; return json({ class_id: C, code: "IT 213", title: "Data Structures", section: "BSIT 2B", name: "Bea Bautista", approved: true }); }
   if (path.endsWith("/rpc/my_pending")) return json([]);
+  if (path.endsWith("/rest/v1/student_groups")) return json(groups);
+  if (path.endsWith("/rest/v1/student_group_messages")) {
+    if (m === "POST") { const body = JSON.parse(route.request().postData()); const row = { id: "gm" + (gmsgs.length + 1), sender: "u1", sender_name: "Bautista, Bea", created_at: new Date().toISOString(), ...(Array.isArray(body) ? body[0] : body) }; gmsgs.push(row); return json(row, 201); }
+    if (m === "DELETE") { gmsgs = gmsgs.filter((x) => `eq.${x.id}` !== u.searchParams.get("id")); return route.fulfill({ status: 204 }); }
+    return json(gmsgs);
+  }
+  if (path.endsWith("/rpc/create_student_group")) { const body = JSON.parse(route.request().postData()); const g = { id: "g1", class_id: body.p_class, name: body.p_name.trim(), owner: "u1", invite_token: "tok-thesis", created_at: new Date().toISOString() }; groups.push(g); return json(g); }
+  if (path.endsWith("/rpc/student_group_invite")) { const body = JSON.parse(route.request().postData()); if (body.p_token !== invited.invite_token) return json({ message: "This invite link no longer works. Ask for a new one." }, 400); return json([{ group_id: invited.id, name: invited.name, class_id: C, class_code: "IT 213", class_title: "Data Structures & Algorithms", members: 3, joined: groups.some((g) => g.id === invited.id) }]); }
+  if (path.endsWith("/rpc/join_student_group")) { groups.push(invited); gmsgs.push({ id: "gm-x", group_id: invited.id, sender: "u2", sender_name: "Cruz, Mark", body: "Welcome! Review at the library, 3 PM.", created_at: new Date().toISOString() }); return json(invited.id); }
+  if (path.endsWith("/rpc/student_group_members_list")) return json([{ user_id: "u1", name: "Bautista, Bea", is_owner: true, joined_at: new Date().toISOString() }, { user_id: "u2", name: "Cruz, Mark", is_owner: false, joined_at: new Date().toISOString() }]);
+  if (path.endsWith("/rpc/reset_student_group_link")) { groups[0].invite_token = "tok-new"; return json("tok-new"); }
+  if (path.endsWith("/rpc/leave_student_group")) { const body = JSON.parse(route.request().postData()); groups = groups.filter((g) => g.id !== body.p_group); return route.fulfill({ status: 204 }); }
   if (path.endsWith("/rpc/my_paused_classes")) return json(paused ? [{ class_id: C, code: "IT 213", title: "Data Structures & Algorithms", section: "BSIT 2B", teacher_name: "Prof. Maria Santos", student_no: "2026-001", approved: true }] : []);
   if (path.endsWith("/rest/v1/profiles")) return json(null);
   if (path.endsWith("/rpc/class_photos")) return json([]);
@@ -71,6 +85,26 @@ if (subs[0]?.files?.[0]?.name !== "offline-lab.pdf") throw new Error("Queued wor
 await p.reload();
 await step("chat", async () => { await p.click(".rtabs a >> nth=3"); await p.fill("#msgin", "Okay po Ma'am, thank you!"); await p.keyboard.press("Enter"); await p.waitForTimeout(600); });
 await p.screenshot({ path: `${OUT}/w-05-chat.png` });
+await step("groups: empty state", async () => { await p.click("[data-chat=groups]"); await p.getByText("Study with classmates").waitFor(); });
+await step("groups: create and get the invite link", async () => {
+  await p.click("[data-act=newgroup]"); await p.fill("#g_name", "  Thesis group "); await p.click("[data-act=gcreate]");
+  await p.waitForSelector(".linkbox"); const link = await p.inputValue(".linkbox");
+  if (!link.endsWith("#group/tok-thesis")) throw new Error("Wrong invite link: " + link);
+  await p.click("[data-act=closesheet]");
+});
+await step("groups: send a message", async () => { await p.fill("#gmsgin", "Meet at 3?"); await p.keyboard.press("Enter"); await p.getByText("Meet at 3?").waitFor(); });
+await step("groups: members", async () => { await p.click("[data-act=groupmenu]"); await p.click("[data-act=gmembers]"); await p.getByText("Started the group").waitFor(); await p.waitForSelector("[data-act=gremove]"); await p.click(".sheet .x"); });
+await p.screenshot({ path: `${OUT}/w-08-group.png` });
+await step("groups: join with a classmate's link", async () => {
+  await p.evaluate(() => { location.hash = "group/tok-review"; });
+  await p.getByText("Join Review buddies?").waitFor(); await p.click("[data-act=gjoin]");
+  await p.getByText("Review at the library, 3 PM.").waitFor();
+  if (!(await p.locator(".gtitle").innerText()).includes("Review buddies")) throw new Error("Didn't open the joined group.");
+});
+await step("groups: a dead link explains itself", async () => { await p.evaluate(() => { location.hash = "group/tok-gone"; }); await p.getByText("This invite link no longer works").waitFor(); });
+await step("groups: list shows both", async () => { await p.evaluate(() => { location.hash = "class/c1/chat"; }); await p.click("[data-chat=groups]"); if ((await p.locator(".grow").count()) !== 2) throw new Error("Expected two groups."); });
+await p.screenshot({ path: `${OUT}/w-09-groups.png` });
+await step("groups: leave", async () => { await p.click(".grow >> nth=0"); await p.click("[data-act=groupmenu]"); await p.click("[data-act=gleave]"); await p.click("[data-act=gleaveok]"); await p.waitForSelector(".grow"); if ((await p.locator(".grow").count()) !== 1) throw new Error("Group not left."); });
 await step("profile + dark mode", async () => { await p.click(".tabbar a >> nth=2"); await p.click("[data-act=theme]"); });
 await step("class cards", async () => { await p.click(".tabbar a >> nth=0"); await p.waitForSelector("a.ccard"); });
 await step("paused class stays listed", async () => {
