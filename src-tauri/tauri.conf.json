@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Guro",
+  "productName": "E-Pandu",
   "version": "1.0.7",
   "identifier": "app.guro.teacher",
   "build": {
@@ -14,7 +14,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Pandu",
+        "title": "E-Pandu",
         "width": 1400,
         "height": 900,
         "minWidth": 900,
@@ -35,9 +35,10 @@
     "copyright": "© Fatima Reedzqha Asaad",
     "category": "Education",
     "shortDescription": "A teacher's class records, attendance, lessons and student app",
-    "longDescription": "Pandu keeps a teacher's class records, attendance, schedule, lessons and materials on their computer, works offline, and shares announcements, grades and assignments with students through the Pandu student app.",
+    "longDescription": "E-Pandu keeps a teacher's class records, attendance, schedule, lessons and materials on their computer, works offline, and shares announcements, grades and assignments with students through the E-Pandu student app.",
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
     "windows": {
+      "wix": { "upgradeCode": "f44a699c-a13c-5e4d-a427-08d95f3a7759" },
       "nsis": { "installMode": "currentUser", "displayLanguageSelector": false },
       "webviewInstallMode": { "type": "downloadBootstrapper" }
     },

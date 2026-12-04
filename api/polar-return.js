@@ -4,6 +4,6 @@ export default function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
   return res.status(200).send(`<!doctype html><html lang="en"><meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Pandu billing</title><h1>Return to Pandu</h1>
-    <p>Open the teacher app and choose Sync. Your subscription appears after Polar confirms payment.</p></html>`);
+    <title>E-Pandu billing</title><h1>Return to E-Pandu</h1>
+    <p>Open Account and choose Check subscription. Student features unlock after Polar confirms payment.</p></html>`);
 }

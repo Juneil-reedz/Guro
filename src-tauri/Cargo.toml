@@ -1,7 +1,7 @@
 [package]
 name = "guro"
 version = "1.0.7"
-description = "Pandu: a teacher's class records, attendance, lessons and student app"
+description = "E-Pandu: a teacher's class records, attendance, lessons and student app"
 authors = ["Fatima Reedzqha Asaad"]
 edition = "2021"
 rust-version = "1.77"

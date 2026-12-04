@@ -44,7 +44,6 @@ test("signed sandbox events update the linked teacher and clear access when the 
     assert.equal(target.origin, env.POLAR_SUPABASE_URL);
     assert.equal(target.pathname, "/rest/v1/teachers");
     assert.equal(target.searchParams.get("id"), `eq.${teacher}`);
-    assert.equal(target.searchParams.get("plan"), "neq.free");
     assert.equal(options.method, "PATCH");
     writes.push(JSON.parse(options.body));
     return new Response(null, { status: 204 });

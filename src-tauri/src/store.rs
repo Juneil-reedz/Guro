@@ -147,6 +147,26 @@ impl Store {
         Ok(())
     }
 
+    /// Remove the archived class and its records together, including pending sync documents.
+    pub fn delete_archived_class(&mut self, id: &str) -> Res<()> {
+        let tx = self.conn.transaction().map_err(err)?;
+        let data: Option<String> = tx.query_row(
+            "SELECT data FROM docs WHERE coll = 'classes' AND id = ?1 AND deleted = 0",
+            [id],
+            |row| row.get(0),
+        ).optional().map_err(err)?;
+        let Some(data) = data else { return Ok(()); };
+        let class: Value = serde_json::from_str(&data).map_err(err)?;
+        if class["archived"].as_bool() != Some(true) {
+            return Err("Archive the class before permanently deleting it.".into());
+        }
+        tx.execute(
+            "DELETE FROM docs WHERE (coll = 'classes' AND id = ?1) OR (coll <> 'classes' AND class_id = ?1)",
+            [id],
+        ).map_err(err)?;
+        tx.commit().map_err(err)
+    }
+
     /// Documents waiting to be sent to the cloud, including removals.
     pub fn dirty(&self) -> Res<Value> {
         let mut st = self.conn.prepare("SELECT coll, id, data, dirty, deleted, updated_at FROM docs WHERE dirty = 1 ORDER BY rowid").map_err(err)?;
@@ -299,6 +319,7 @@ pub fn dispatch(s: &mut Store, cmd: &str, a: &Value) -> Res<Value> {
         "put" => s.put(&t("coll"), &t("id"), &a["doc"], a["dirty"].as_bool().unwrap_or(false)),
         "put_many" => s.put_many(a["items"].as_array().map(|v| v.as_slice()).unwrap_or(&[])).map(Value::from),
         "delete" => s.delete(&t("coll"), &t("id"), a["sync"].as_bool().unwrap_or(false)).map(|_| Value::Null),
+        "delete_archived_class" => s.delete_archived_class(&t("id")).map(|_| Value::Null),
         "dirty" => s.dirty(),
         "clean" => s.clean(a["items"].as_array().map(|v| v.as_slice()).unwrap_or(&[])).map(Value::from),
         "kv_set" => s.kv_set(&t("key"), &a["value"]).map(|_| Value::Null),
@@ -319,6 +340,28 @@ pub fn dispatch(s: &mut Store, cmd: &str, a: &Value) -> Res<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn permanent_class_deletion_requires_archive_and_keeps_other_classes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = Store::memory(tmp.path());
+        s.put("classes", "one", &json!({ "archived": false }), false).unwrap();
+        s.put("classes", "two", &json!({ "archived": true }), false).unwrap();
+        s.put("students", "s1", &json!({ "classId": "one" }), true).unwrap();
+        s.put("students", "s2", &json!({ "classId": "two" }), true).unwrap();
+        s.put("attendance", "one", &json!({ "classId": "one" }), false).unwrap();
+        assert!(s.delete_archived_class("one").is_err());
+        assert_eq!(s.load_all().unwrap()["docs"]["students"].as_array().unwrap().len(), 2);
+
+        s.put("classes", "one", &json!({ "archived": true }), true).unwrap();
+        s.delete_archived_class("one").unwrap();
+        s.delete_archived_class("one").unwrap();
+        let remaining = s.load_all().unwrap();
+        assert_eq!(remaining["docs"]["classes"][0]["id"], "two");
+        assert_eq!(remaining["docs"]["students"][0]["id"], "s2");
+        assert!(remaining["docs"]["attendance"].is_null());
+        assert_eq!(s.dirty().unwrap().as_array().unwrap().len(), 1);
+    }
 
     #[test]
     fn put_load_dirty_clean_delete() {

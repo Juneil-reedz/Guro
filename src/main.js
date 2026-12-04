@@ -5,7 +5,7 @@ import "@fontsource/lexend/700.css";
 import "./styles.css";
 import { $, esc, icon, notify, fail, busy, flag, loading, openM, closeM, confirmBox, uid, val, sleep, todayISO, fmtDate, errText, hm } from "./ui.js";
 import { call, load, save, saveMany, remove, all, byId, ofClass, kv, kvSet, isDesktop, openPath, openUrl, D } from "./db.js";
-import { sb, SYNC, syncNow, signIn, signUp, signOut, resetPassword, resendConfirmation, disconnectStudent, approveStudents, changePassword, accountActive, daysLeft, updateProfile, sendFeedback, fileUrl, downloadTo, polarBilling } from "./cloud.js";
+import { sb, SYNC, syncNow, signIn, signUp, signOut, resetPassword, resendConfirmation, disconnectStudent, approveStudents, changePassword, accountActive, daysLeft, updateProfile, sendFeedback, fileUrl, downloadTo, polarBilling, classShared, deleteSharedClass } from "./cloud.js";
 import { defaultComps, DEFAULT_TRANS, TERMS, PERIOD_SETS, termsOf, lastTerm, periodWeights, termPct, transmute, compPct, finalPct, attendanceOf, atRisk, passing, snapshot } from "./grades.js";
 import * as V from "./views.js";
 import { S, MARK, classes, students, scoresOf, attOf } from "./views.js";
@@ -25,28 +25,30 @@ export async function render(still) {
   $("nav").innerHTML = V.nav(k);
   $("acctlink").innerHTML = `${icon("user")}<span>Account &amp; help</span>`;
   $("acctlink").classList.toggle("on", k === "account");
-  document.body.classList.toggle("ro", !accountActive());
   const y = scrollY;
   $("page").classList.toggle("still", !!still);
   const seq = ++renderSeq;
   let html;
   if (k.startsWith("class-")) html = V.classPage(k.slice(6));
   else if (k === "account") html = V.account({ ...INFO, backups: await call("backups").catch(() => []) });
+  else if (k === "messages" && !accountActive()) html = `<div class="card"><h1>Messages</h1><p>Chat with individual students or send a message to a published class.</p><button class="btn" data-act="student-messages">Student messages</button></div>`;
   else html = ({ today: V.today, classes: V.classList, messages: V.messages, schedule: V.schedule, lessons: V.lessons, reports: V.reports }[k] || V.today)();
   if (seq !== renderSeq) return;
   $("page").innerHTML = banner() + html;
   if (still) scrollTo(0, y);
-  if (k === "messages") { const m = $("msgs"); if (m) m.scrollTop = m.scrollHeight; markRead(); }
+  if (k === "messages" && accountActive()) { const m = $("msgs"); if (m) m.scrollTop = m.scrollHeight; markRead(); }
   paintTop();
+  paintCrowns(document.body);
 }
 const refresh = () => render(true);
 
 function banner() {
   const acc = kv("account");
-  if (!acc || acc.plan === "free") return "";
-  if (!accountActive(acc)) return `<div class="banner bad"><div><b>Your ${acc.paidUntil ? "subscription" : "free trial"} has ended</b><div class="small">You can still open, print and export everything. Subscribe to keep editing and to keep the student app updated.</div></div><a class="btn sm pri" href="#account">Subscribe · ₱${PRICE_MONTHLY}/month</a></div>`;
+  if (!acc || !accountActive(acc)) return "";
   const left = daysLeft(acc);
-  if (acc.plan === "trial" && left <= 7) return `<div class="banner"><div><b>${left} day${left === 1 ? "" : "s"} left in your free trial</b><div class="small">Subscribe any time to keep everything running.</div></div><a class="btn sm" href="#account">See how to subscribe</a></div>`;
+  const renewalDays = Math.ceil((Date.parse(acc.polarPaidUntil) - Date.now()) / 86400000);
+  if (renewalDays > 0 && renewalDays <= 7) return `<div class="banner"><div><b>Payment due in ${renewalDays} day${renewalDays === 1 ? "" : "s"}</b><div class="small">Keep your payment method current to keep shared classes online.</div></div><a class="btn sm" href="#account">Manage payment</a></div>`;
+  if (acc.plan === "trial" && left <= 7) return `<div class="banner"><div><b>${left} day${left === 1 ? "" : "s"} left in your free trial</b><div class="small">Checkout opens when your trial ends.</div></div><a class="btn sm" href="#account">See how to subscribe</a></div>`;
   return "";
 }
 
@@ -54,11 +56,11 @@ function paintTop() {
   const acc = kv("account") || {};
   const b = $("sync"), st = SYNC.state;
   b.className = "sync" + (st === "syncing" ? " busy" : st === "offline" || st === "signedout" ? " off" : st === "error" || st === "expired" ? " err" : "");
-  b.querySelector("span").textContent = st === "syncing" ? "Syncing…" : st === "offline" ? `Offline${SYNC.pending ? ` · ${SYNC.pending} waiting` : ""}` : st === "signedout" ? "Sign in to sync" : st === "expired" ? "Sync paused" : st === "error" ? "Sync problem" : SYNC.last ? `Synced ${new Date(SYNC.last).toLocaleTimeString("en-PH", { hour: "numeric", minute: "2-digit" })}` : "Not synced yet";
+  b.querySelector("span").textContent = !accountActive(acc) ? "Student sync" : st === "syncing" ? "Syncing…" : st === "offline" ? `Offline${SYNC.pending ? ` · ${SYNC.pending} waiting` : ""}` : st === "signedout" ? "Sign in to sync" : st === "expired" ? "Sync paused" : st === "error" ? "Sync problem" : SYNC.last ? `Synced ${new Date(SYNC.last).toLocaleTimeString("en-PH", { hour: "numeric", minute: "2-digit" })}` : "Not synced yet";
   const t = $("trialtag");
   const left = daysLeft(acc);
-  t.hidden = !(acc.plan === "trial" && left !== null);
-  if (!t.hidden) t.textContent = left > 0 ? `Free trial · ${left} day${left === 1 ? "" : "s"} left` : "Trial ended";
+  t.hidden = accountActive(acc) && !(acc.plan === "trial" && left !== null && !acc.paidUntil);
+  if (!t.hidden) t.textContent = accountActive(acc) ? `Free trial · ${left} day${left === 1 ? "" : "s"} left` : "Basic";
   $("av").innerHTML = V.myFace();
   $("gsearchbox").innerHTML ||= `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="gs" placeholder="Search a student in any class" autocomplete="off"><div class="esres" id="gsres" hidden></div>`;
   themeBtn();
@@ -74,19 +76,50 @@ async function markRead() {
 }
 
 /* ================= guards ================= */
-function canEdit() {
+const CLASS_PAID_ACTIONS = new Set(["startmeet", "golive", "openlive", "copylive", "endlive", "tchatmenu", "msgstudent", "pub", "unpub", "attach", "post", "delpost", "openpostfile", "copyinvite", "newasg", "attachasg", "asgaddfiles", "openasgfile", "editasg", "saveasg", "delasg", "openwork", "downloadall", "sharefile"]);
+const PAID_ACTIONS = new Set([...CLASS_PAID_ACTIONS, "sync", "shareclass", "confirm-shareclass", "student-messages", "approve", "approveall", "deny", "unjoin", "tmsgmenu", "treply", "cancelcompose", "tcopy", "tedit", "tdel", "tfwd", "tfwdto", "send", "copysite", "opensite"]);
+
+function paintCrowns(root) {
+  const unlocked = accountActive();
+  for (const control of root.querySelectorAll("[data-act], [data-ctab], a[href='#messages']")) {
+    const paidFeature = PAID_ACTIONS.has(control.dataset.act) || ["stream", "work"].includes(control.dataset.ctab) || control.getAttribute("href") === "#messages";
+    const crown = control.querySelector(":scope > .paid-crown");
+    if (paidFeature && !unlocked && !crown) control.insertAdjacentHTML("beforeend", `<span class="paid-crown" title="Subscription required" aria-label="Subscription required">${icon("crown")}</span>`);
+    if ((!paidFeature || unlocked) && crown) crown.remove();
+  }
+  for (const field of root.querySelectorAll("#ptitle, #pbody, [data-chatlock], [data-subscore]")) field.disabled = !unlocked;
+}
+
+new MutationObserver(() => paintCrowns($("sheet"))).observe($("sheet"), { childList: true });
+
+function requireSubscription() {
   if (accountActive()) return true;
-  notify("err", "Your free trial has ended", `Subscribe to keep editing (₱${PRICE_MONTHLY}/month). You can still view, print and export.`, 7000, { label: "How to subscribe", run: () => (location.hash = "account") });
+  openM(`<h2>Unlock student features</h2><p>Share classes, publish grades and materials, accept assignments, and message students for ₱${PRICE_MONTHLY}/month.</p><div class="row"><button class="btn pri" data-act="subscribe">Subscribe with Polar</button><button class="btn" data-act="close">Keep using Basic</button></div>`, true);
   return false;
 }
-const READONLY_OK = new Set(["close", "theme", "sync", "signout", "feedback", "sendfeedback", "sendpay", "askpay", "subscribe", "manage-billing", "copysite", "opensite", "checkupdate", "install", "update", "openfolder", "backup", "restore", "printrep", "exportrep", "openfile", "openwork", "openpostfile", "downloadall", "copyinvite", "mkquiz", "printquiz", "saveprofile", "cancelatt"]);
+
+function promptShareClass(cls) {
+  openM(`<h2>Share ${esc(cls.code)} with students?</h2><p>E-Pandu will sync this class roster and its student-facing content. Grades are shared when you publish them. You can then invite students with the class code.</p><div class="row"><button class="btn pri" data-act="confirm-shareclass" data-id="${esc(cls.id)}">Share class</button><button class="btn" data-act="close">Cancel</button></div>`, true);
+}
+
+function showPaidWelcome() {
+  const acc = kv("account");
+  if (!(Date.parse(acc?.polarPaidUntil) > Date.now()) || kv("paidTourSeen") === acc.userId || $("modal").classList.contains("open")) return;
+  openM(`<h2>Welcome to E-Pandu</h2><p>Your student features are unlocked.</p><ol><li>Open a class and choose <b>Share with students</b>.</li><li>Copy the class invitation and approve your students.</li><li>Publish grades and materials, receive assignments, and message your class.</li></ol><button class="btn pri" data-act="paid-tour-done">Done</button>`, true);
+}
+
+SYNC.listeners.add(() => {
+  if (SYNC.state === "syncing" || !kv("account")) return;
+  if (Boolean($("nav").querySelector(".paid-crown")) === accountActive()) void render(true);
+  showPaidWelcome();
+});
 
 /* ================= helpers for actions ================= */
 const cur = () => byId("classes", route().slice(6));
 const joinCode = () => { const a = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; let s = ""; for (let i = 0; i < 6; i++) s += a[Math.floor(Math.random() * a.length)]; return s; };
 async function setScores(cid, fn) { const doc = byId("scores", cid) || { id: cid, classId: cid, s: {} }; fn(doc.s); await save("scores", doc, { sync: false }); }
 async function setAtt(cid, fn) { const doc = byId("attendance", cid) || { id: cid, classId: cid, dates: [], m: {} }; fn(doc); await save("attendance", doc, { sync: false }); }
-const afterChange = () => setTimeout(() => syncNow(), 800);
+const afterChange = () => { if (accountActive()) setTimeout(() => syncNow(), 800); };
 function exported(r, what) { notify("ok", `${what} exported`, r.path, 8000, isDesktop() ? { label: "Open the folder", run: async () => openPath(await call("folder", { which: "exports" })) } : null); }
 async function pickFiles() {
   if (!isDesktop()) { notify("info", "Adding files works in the desktop app"); return []; }
@@ -120,14 +153,17 @@ document.addEventListener("click", async (e) => {
     if (d.k) { FB.kind = d.k; document.querySelectorAll("[data-k]").forEach((b) => b.classList.toggle("on", b.dataset.k === FB.kind)); return; }
     if (d.stud) { const s = byId("students", d.stud); return openM(V.studentDetail(byId("classes", s.classId), s), true); }
     if (d.mk) {
-      if (!canEdit()) return;
       const [sid, date] = d.mk.split("|"), c = cur(), o = ["P", "L", "A", "E"];
       await setAtt(c.id, (a) => { a.m[sid] = a.m[sid] || {}; a.m[sid][date] = o[(o.indexOf(a.m[sid][date] || "P") + 1) % 4]; });
       return render(true);
     }
     if (d.tk) { const [sid, k] = d.tk.split("|"); S.cls.taking[sid] = k; return render(true); }
-    if (d.wk) { if (!canEdit()) return; const w = byId("weeks", d.wk); await save("weeks", { ...w, status: w.status === "taught" ? "planned" : "taught" }); await render(true); return notify("ok", w.status === "taught" ? `Week ${w.week} back to planned` : `Week ${w.week} marked as taught`, w.topic); }
-    if (d.act && !READONLY_OK.has(d.act) && !canEdit()) return;
+    if (d.wk) { const w = byId("weeks", d.wk); await save("weeks", { ...w, status: w.status === "taught" ? "planned" : "taught" }); await render(true); return notify("ok", w.status === "taught" ? `Week ${w.week} back to planned` : `Week ${w.week} marked as taught`, w.topic); }
+    if (PAID_ACTIONS.has(d.act) && !requireSubscription()) return;
+    if (CLASS_PAID_ACTIONS.has(d.act)) {
+      const cls = byId("classes", d.id) || cur();
+      if (cls && !classShared(cls.id)) return promptShareClass(cls);
+    }
     await action(d.act, t, d, e);
   } catch (x) { fail(x); }
 });
@@ -136,7 +172,19 @@ async function action(act, t, d, e) {
   const c = cur();
   switch (act) {
     case "subscribe":
-    case "manage-billing": return busy(t, "Opening Polar", async () => openUrl(await polarBilling(act === "manage-billing")));
+    case "manage-billing": return busy(t, "Opening Polar", async () => openUrl(await polarBilling(act === "manage-billing", act === "subscribe")));
+    case "check-subscription": return busy(t, "Checking", async () => { await syncNow(); await render(true); if (SYNC.state === "signedout") return notify("info", "Sign in again to check your subscription"); if (SYNC.state === "offline" || SYNC.state === "error") return notify("err", "Couldn't verify your subscription", SYNC.error || "Connect to the internet and try again."); showPaidWelcome(); });
+    case "shareclass": return promptShareClass(byId("classes", d.id));
+    case "confirm-shareclass": {
+      const cls = byId("classes", d.id);
+      if (!cls) return;
+      await save("classes", { ...cls, cloudShared: true });
+      closeM();
+      await render(true);
+      afterChange();
+      return notify("ok", "Class selected for sharing", "It syncs when E-Pandu is online.");
+    }
+    case "paid-tour-done": await kvSet("paidTourSeen", kv("account")?.userId); return closeM();
     case "close": return closeM();
     case "theme": { const dk = document.documentElement.classList.toggle("dark"); try { localStorage.setItem("guro-theme", dk ? "dark" : "light"); } catch {} themeBtn(); return; }
     case "sync": {
@@ -160,7 +208,7 @@ async function action(act, t, d, e) {
       if (!days.length) return notify("err", "Choose at least one day");
       if (val("k_end") <= val("k_start")) return flag("k_end", "The class must end after it starts");
       const old = d.id ? byId("classes", d.id) : null;
-      const x = { ...(old || { id: uid(), joinCode: joinCode(), terms: { Midterm: { comps: defaultComps(uid) }, Finals: { comps: defaultComps(uid) } }, midW: 50, pass: 75, absLimit: 20, trans: DEFAULT_TRANS, published: {}, pending: {}, created: new Date().toISOString() }),
+      const x = { ...(old || { id: uid(), joinCode: joinCode(), cloudShared: false, terms: { Midterm: { comps: defaultComps(uid) }, Finals: { comps: defaultComps(uid) } }, midW: 50, pass: 75, absLimit: 20, trans: DEFAULT_TRANS, published: {}, pending: {}, created: new Date().toISOString() }),
         code, title, section: val("k_sec"), room: val("k_room"), days, start: val("k_start"), end: val("k_end"), termLabel: val("k_term"), color: document.querySelector("[name=kcol]:checked")?.value || V.COLORS[0] };
       await save("classes", x);
       closeM(); afterChange();
@@ -169,7 +217,45 @@ async function action(act, t, d, e) {
       return notify("ok", old ? "Class updated" : "Class added", old ? `${code} · ${x.section}` : "Next, add your students.");
     }
     case "archiveclass": return confirmBox("Archive this class?", "It disappears from your lists and the student app, but nothing is deleted. You can bring it back from My classes.", "Archive", async () => { const x = byId("classes", d.id); await save("classes", { ...x, archived: true }); location.hash = "classes"; afterChange(); notify("ok", "Class archived", `${x.code} · ${x.section}`); });
-    case "unarchive": { const x = byId("classes", d.id); await save("classes", { ...x, archived: false }); afterChange(); await render(true); return notify("ok", "Class brought back", x.code); }
+    case "unarchive": { const x = byId("classes", d.id); if (!x || x.deleting) return; await save("classes", { ...x, archived: false }); afterChange(); await render(true); return notify("ok", "Class brought back", x.code); }
+    case "prepare-class-delete": {
+      const cls = byId("classes", d.id);
+      if (!cls?.archived) return;
+      return openM(`<h2>Before deleting ${esc(cls.code)} · ${esc(cls.section)}</h2><p>Export class reports for Excel or save a backup of your local records.</p><label>Grade report term<select id="delete_report_term">${[...termsOf(cls), "Final grade"].map((term) => `<option>${esc(term)}</option>`).join("")}</select></label><div class="row"><button class="btn" data-act="export-before-class-delete" data-id="${cls.id}">Export class reports</button><button class="btn" data-act="backup-before-class-delete">Make a backup</button></div><p class="small mute">Reports cover the whole class. A backup saves local records and file references. Copy any files you need to keep separately.</p><div class="row"><button class="btn danger" data-act="review-class-delete" data-id="${cls.id}">Continue to warning</button><button class="btn" data-act="close">Cancel</button></div>`, true);
+    }
+    case "export-before-class-delete": return busy(t, "Exporting", async () => {
+      const cls = byId("classes", d.id);
+      if (!cls?.archived) return;
+      const term = val("delete_report_term");
+      for (const kind of ["grades", "record", "attendance"]) await report(kind, true, { classId: cls.id, term, notifyExport: false });
+      notify("ok", "Class reports exported", "Grade sheet, class record, and attendance summary are in Exports.", 8000,
+        isDesktop() ? { label: "Open exports", run: async () => openPath(await call("folder", { which: "exports" })) } : null);
+    });
+    case "backup-before-class-delete": return busy(t, "Backing up", async () => {
+      await flushScores();
+      const name = await call("backup_now");
+      notify("ok", "Backup saved", name);
+    });
+    case "review-class-delete": {
+      const cls = byId("classes", d.id);
+      if (!cls?.archived) return;
+      return confirmBox(`Permanently delete ${cls.code} · ${cls.section}?`, "This removes the class roster, grades, attendance, lessons, and other class records. If shared, the online class, materials, submissions, and messages are also removed for students. You can’t undo this in E-Pandu. Existing exports, backups, and files on this computer are kept.", "Delete permanently", async () => {
+        await flushScores();
+        const deleting = { ...cls, deleting: true };
+        await save("classes", deleting, { sync: false });
+        try {
+          await deleteSharedClass(deleting);
+          await call("delete_archived_class", { id: cls.id });
+          await load();
+          await render(true);
+          notify("ok", "Class permanently deleted", `${cls.code} · ${cls.section}`);
+        } catch (error) {
+          closeM();
+          await render(true);
+          notify("err", "Deletion paused", `${errText(error)} Use Finish deletion in Archived classes to retry.`, 9000);
+        }
+      }, true);
+    }
 
     /* ---------- students ---------- */
     case "addstu": return openM(`<h2>Add a student</h2><div class="form"><label>Student no.<input id="n_no" placeholder="e.g. 2026-01234"></label><label>Last name<input id="n_last"></label><label>First name<input id="n_first"></label></div><p class="note">Students use their student number to join on the student app, so type it exactly as the school issued it.</p><div class="row"><button class="btn pri" data-act="savenewstu" data-id="${d.id}">Add</button><button class="btn" data-act="savenewstu" data-id="${d.id}" data-again="1">Add and add another</button><button class="btn" data-act="close">Cancel</button></div>`, true);
@@ -296,7 +382,7 @@ async function action(act, t, d, e) {
       await syncNow();
       await render(true);
       if (SYNC.state === "ok") return notify("ok", act === "pub" ? `${term} grades published` : "Grades hidden from students", act === "pub" ? `${students(c.id).length} students in ${c.code} can see their own grade on the student app.` : "You can publish again any time.", 5500);
-      return notify("info", act === "pub" ? "Grades will be published when you're online" : "Grades will be hidden when you're online", "Pandu keeps trying in the background.", 5500);
+      return notify("info", act === "pub" ? "Grades will be published when you're online" : "Grades will be hidden when you're online", "E-Pandu keeps trying in the background.", 5500);
     }
 
     /* ---------- attendance ---------- */
@@ -328,7 +414,7 @@ async function action(act, t, d, e) {
     }
     case "delpost": return confirmBox("Delete this post?", "Students won't see it anymore.", "Delete", async () => { await remove("posts", d.id); afterChange(); await render(true); notify("ok", "Post deleted"); }, true);
     case "openpostfile": { const p = byId("posts", d.id), f = p.files[+d.i]; if (f.path && (await openPath(f.path).catch(() => false))) return; if (f.remote) return busy(t, "Opening", async () => openPath((await downloadTo("materials", f.remote, "files/shared", f.name)).path)); return notify("err", "That file isn't on this computer"); }
-    case "copyinvite": { const x = byId("classes", d.id); const msg = `Join ${x.code} (${x.section}) on Pandu to see announcements, your grades and to hand in work:\n1. Open ${STUDENT_SITE}\n2. Create an account\n3. Enter the class code ${x.joinCode.slice(0, 3)}-${x.joinCode.slice(3)} and your student number`; await navigator.clipboard.writeText(msg); return notify("ok", "Invite message copied", "Paste it in your class group chat."); }
+    case "copyinvite": { const x = byId("classes", d.id); const msg = `Join ${x.code} (${x.section}) on E-Pandu to see announcements, your grades and to hand in work:\n1. Open ${STUDENT_SITE}\n2. Create an account\n3. Enter the class code ${x.joinCode.slice(0, 3)}-${x.joinCode.slice(3)} and your student number`; await navigator.clipboard.writeText(msg); return notify("ok", "Invite message copied", "Paste it in your class group chat."); }
 
     /* ---------- assignments ---------- */
     case "newasg": ASG_FILES = []; return openM(V.asgForm(byId("classes", d.id)));
@@ -371,7 +457,7 @@ async function action(act, t, d, e) {
       const a = byId("assignments", d.id), subs = all("submissions").filter((x) => x.assignmentId === d.id);
       let n = 0;
       for (const x of subs) { const s = byId("students", x.studentId); for (const f of x.files || []) { await downloadTo("work", f.path, `files/${a.classId}/work-${a.id.slice(0, 8)}`, `${s ? s.last + "_" + s.first : "student"} - ${f.name}`); n++; } }
-      notify("ok", `${n} file${n === 1 ? "" : "s"} downloaded`, "They are in Pandu's files folder.", 6000, { label: "Open the folder", run: async () => openPath(await call("folder", { which: "files" })) });
+      notify("ok", `${n} file${n === 1 ? "" : "s"} downloaded`, "They are in E-Pandu's files folder.", 6000, { label: "Open the folder", run: async () => openPath(await call("folder", { which: "files" })) });
     });
 
     /* ---------- lessons ---------- */
@@ -381,9 +467,9 @@ async function action(act, t, d, e) {
     }
     case "saveweek": { if (!val("w_topic")) return flag("w_topic", "Write the topic"); const w = d.id ? byId("weeks", d.id) : { id: uid(), classId: d.cls, status: "planned" }; await save("weeks", { ...w, week: +val("w_no") || 1, topic: val("w_topic"), notes: $("w_notes").value.trim() }); closeM(); await render(true); return notify("ok", "Week saved", val("w_topic")); }
     case "delweek": await remove("weeks", d.id); closeM(); await render(true); return notify("ok", "Week deleted");
-    case "addfiles": { const ps = await pickFiles(); for (const p of ps) { const f = await call("import_file", { classId: d.id, path: p }); await save("files", { id: uid(), classId: d.id, name: f.name, path: f.path, size: f.size, added: new Date().toISOString() }); } if (ps.length) { await render(true); notify("ok", `${ps.length} file${ps.length > 1 ? "s" : ""} added`, "Copied into Pandu."); } return; }
+    case "addfiles": { const ps = await pickFiles(); for (const p of ps) { const f = await call("import_file", { classId: d.id, path: p }); await save("files", { id: uid(), classId: d.id, name: f.name, path: f.path, size: f.size, added: new Date().toISOString() }); } if (ps.length) { await render(true); notify("ok", `${ps.length} file${ps.length > 1 ? "s" : ""} added`, "Copied into E-Pandu."); } return; }
     case "openfile": { const f = byId("files", d.id); if (!(await openPath(f.path).catch((x) => { fail(x); return true; }))) notify("info", "Opening files works in the desktop app"); return; }
-    case "delfile": return confirmBox("Remove this file from Pandu?", "Your original file stays wherever it was.", "Remove", async () => { await remove("files", d.id); await render(true); notify("ok", "File removed"); }, true);
+    case "delfile": return confirmBox("Remove this file from E-Pandu?", "Your original file stays wherever it was.", "Remove", async () => { await remove("files", d.id); await render(true); notify("ok", "File removed"); }, true);
     case "sharefile": { const f = byId("files", d.id); if (f.size > MAX_FILE_MB * 1048576) return notify("err", `${f.name} is too big to share`, `Files can be up to ${MAX_FILE_MB} MB.`); S.cls.tab = "stream"; await render(true); DRAFT_FILES = [{ name: f.name, path: f.path, size: f.size }]; $("pfiles").innerHTML = `<span class="att-chip">📄 ${esc(f.name)}</span>`; $("ptitle").value = f.name.replace(/\.[^.]+$/, ""); $("pbody").focus(); return notify("info", "Write a short note, then press Post"); }
     case "addq": case "editq": {
       const q = act === "editq" ? byId("questions", d.id) : { text: "", type: "Multiple choice", answer: "", topic: "", level: "Easy" };
@@ -473,9 +559,9 @@ async function action(act, t, d, e) {
 
     /* ---------- account ---------- */
     case "saveprofile": return busy(t, "Saving", async () => { if (!val("p_name")) return flag("p_name", "Enter your name"); await updateProfile(val("p_name"), val("p_school")); await render(true); notify("ok", "Profile saved", "Students see your name on the student app."); });
-    case "signout": return confirmBox("Sign out of Pandu?", "Your records stay on this computer. You need internet to sign in again.", "Sign out", async () => { await signOut(); showWelcome(); notify("info", "Signed out", "See you again!"); });
-    case "sendpay": { const ref = val("pay_ref"); if (!ref) return flag("pay_ref", "Enter the payment reference number"); return busy(t, "Sending", async () => { await sendFeedback("Payment", `Payment for ${val("pay_m")} month(s), ₱${(+val("pay_m") * PRICE_MONTHLY).toLocaleString()}. Reference: ${ref}`, `Pandu ${INFO.version}`); $("pay_ref").value = ""; notify("ok", "Payment reference sent", "Your subscription is turned on once it's checked, usually within the day.", 7000); }); }
-    case "askpay": return busy(t, "Sending", async () => { await sendFeedback("Payment", "Please send me the GCash or bank details for the Pandu subscription.", `Pandu ${INFO.version}`); notify("ok", "Request sent", `The Pandu team will email ${kv("account")?.email || "you"} with the payment details.`, 7000); });
+    case "signout": return confirmBox("Sign out of E-Pandu?", "Your records stay on this computer. You need internet to sign in again.", "Sign out", async () => { await signOut(); showWelcome(); notify("info", "Signed out", "See you again!"); });
+    case "sendpay": { const ref = val("pay_ref"); if (!ref) return flag("pay_ref", "Enter the payment reference number"); return busy(t, "Sending", async () => { await sendFeedback("Payment", `Payment for ${val("pay_m")} month(s), ₱${(+val("pay_m") * PRICE_MONTHLY).toLocaleString()}. Reference: ${ref}`, `E-Pandu ${INFO.version}`); $("pay_ref").value = ""; notify("ok", "Payment reference sent", "Your subscription is turned on once it's checked, usually within the day.", 7000); }); }
+    case "askpay": return busy(t, "Sending", async () => { await sendFeedback("Payment", "Please send me the GCash or bank details for the E-Pandu subscription.", `E-Pandu ${INFO.version}`); notify("ok", "Request sent", `The E-Pandu team will email ${kv("account")?.email || "you"} with the payment details.`, 7000); });
     case "copysite": await navigator.clipboard.writeText(STUDENT_SITE); return notify("ok", "Link copied", STUDENT_SITE);
     case "opensite": return openUrl(STUDENT_SITE);
     case "backup": return busy(t, "Backing up", async () => { const n = await call("backup_now"); await render(true); notify("ok", "Backup saved", n); });
@@ -485,13 +571,13 @@ async function action(act, t, d, e) {
     case "update": return showUpdate();
     case "install": return installUpdate(t);
     case "feedback": return feedbackForm();
-    case "sendfeedback": return busy(t, "Sending", async () => { const m = $("fbmsg").value.trim(); if (!m) return flag("fbmsg", "Write your message first"); try { await sendFeedback(FB.kind, m, `Pandu ${INFO.version}`); closeM(); notify("ok", "Feedback sent. Thank you!", "The developer reads every message."); } catch { await openUrl(`https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(FEEDBACK_EMAIL)}&su=${encodeURIComponent("Pandu feedback: " + FB.kind)}&body=${encodeURIComponent(m)}`); closeM(); notify("info", "Your message is ready in Gmail", "You seem to be offline from Pandu's service, so a Gmail window opened instead. Press Send there."); } });
+    case "sendfeedback": return busy(t, "Sending", async () => { const m = $("fbmsg").value.trim(); if (!m) return flag("fbmsg", "Write your message first"); try { await sendFeedback(FB.kind, m, `E-Pandu ${INFO.version}`); closeM(); notify("ok", "Feedback sent. Thank you!", "The developer reads every message."); } catch { await openUrl(`https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(FEEDBACK_EMAIL)}&su=${encodeURIComponent("E-Pandu feedback: " + FB.kind)}&body=${encodeURIComponent(m)}`); closeM(); notify("info", "Your message is ready in Gmail", "You seem to be offline from E-Pandu's service, so a Gmail window opened instead. Press Send there."); } });
   }
 }
 
 /* ---------- reports ---------- */
-function report(kind, toCsv) {
-  const c = byId("classes", S.rep.classId), sc = scoresOf(c.id), att = attOf(c.id), st = students(c.id), term = S.rep.term;
+function report(kind, toCsv, { classId = S.rep.classId, term = S.rep.term, notifyExport = true } = {}) {
+  const c = byId("classes", classId), sc = scoresOf(c.id), att = attOf(c.id), st = students(c.id);
   const pctOf = (s) => (term === "Final grade" ? finalPct(c, sc[s.id] || {}) : termPct(c, term, sc[s.id] || {}));
   const title = { grades: "Grade sheet", record: "Class record", attendance: "Attendance summary", risk: "At-risk students" }[kind];
   const sub = `${esc(c.code)} · ${esc(c.title)} · ${esc(c.section)} · ${esc(c.termLabel || "")}${kind !== "attendance" ? " · " + term : ""} · ${esc(kv("account")?.name || "")}`;
@@ -503,7 +589,7 @@ function report(kind, toCsv) {
   if (toCsv) {
     const cell = (v) => { const s = String(v ?? ""); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
     const text = [head, ...rows].map((r) => r.map(cell).join(",")).join("\n");
-    return call("write_export", { name: `${title} - ${c.code} ${c.section} - ${term}.csv`.replace(/[\\/:*?"<>|]/g, "_"), text }).then((r) => exported(r, title));
+    return call("write_export", { name: `${title} - ${c.code} ${c.section} - ${term}.csv`.replace(/[\\/:*?"<>|]/g, "_"), text }).then((r) => { if (notifyExport) exported(r, title); });
   }
   printDoc(title, sub, `<table><tr>${head.map((h) => `<th>${esc(h)}</th>`).join("")}</tr>${rows.map((r) => `<tr>${r.map((v) => `<td>${esc(v)}</td>`).join("")}</tr>`).join("")}</table><p style="margin-top:28pt">______________________________<br>${esc(kv("account")?.name || "Instructor")}<br>Instructor</p>`);
   notify("info", "Opening the print window", "Choose your printer, or Save as PDF.", 2500);
@@ -515,7 +601,6 @@ document.addEventListener("input", (e) => {
   const t = e.target;
   if (t.id === "gs") { const box = $("gsres"); box.innerHTML = V.searchResults(t.value); box.hidden = !t.value.trim(); return; }
   if (t.dataset.sc) {
-    if (!accountActive()) { t.value = ""; return canEdit(); }
     const [sid, iid] = t.dataset.sc.split("|"), c = cur(), max = +t.dataset.max;
     let v = t.value.replace(/[^\d.]/g, "");
     if (v !== "" && +v > max) { v = String(max); t.value = v; notify("err", "Score is above the maximum", `This item is out of ${max}.`, 2500); }
@@ -544,7 +629,6 @@ document.addEventListener("change", async (e) => {
   const t = e.target;
   try {
     if (t.id === "g_periods") {
-      if (!canEdit()) return render(true);
       const c = byId("classes", t.dataset.id), periods = PERIOD_SETS[+t.value], terms = structuredClone(c.terms);
       const base = terms[termsOf(c)[0]]?.comps || defaultComps(uid);
       for (const p of periods) if (!terms[p]) terms[p] = { comps: base.map((cp) => ({ id: uid(), name: cp.name, w: cp.w, items: [] })) };
@@ -554,10 +638,10 @@ document.addEventListener("change", async (e) => {
       await render(true);
       return notify("ok", "Grading periods changed", `${periods.join(", ")}. Set how much each counts in the final grade, then press Save.`, 6000);
     }
-    if (t.dataset.task) { if (!canEdit()) { t.checked = !t.checked; return; } const x = byId("tasks", t.dataset.task); await save("tasks", { ...x, done: t.checked }); await render(true); return notify(t.checked ? "ok" : "info", t.checked ? "Task done" : "Task reopened", x.title, 2500); }
-    if (t.dataset.chatlock) { if (!canEdit()) return; const x = byId("classes", t.dataset.chatlock); await save("classes", { ...x, chatLocked: t.checked }); afterChange(); return notify("ok", t.checked ? "Only you can post in the class chat" : "Students can post in the class chat"); }
+    if (t.dataset.task) { const x = byId("tasks", t.dataset.task); await save("tasks", { ...x, done: t.checked }); await render(true); return notify(t.checked ? "ok" : "info", t.checked ? "Task done" : "Task reopened", x.title, 2500); }
+    if (t.dataset.chatlock) { if (!requireSubscription()) { t.checked = !t.checked; return; } const x = byId("classes", t.dataset.chatlock); if (!classShared(x.id)) { t.checked = !t.checked; return promptShareClass(x); } await save("classes", { ...x, chatLocked: t.checked }); afterChange(); return notify("ok", t.checked ? "Only you can post in the class chat" : "Students can post in the class chat"); }
     if (t.dataset.subscore) {
-      if (!canEdit()) return;
+      if (!requireSubscription()) return render(true);
       const x = byId("submissions", t.dataset.subscore), a = byId("assignments", x.assignmentId);
       const v = t.value.trim() === "" ? null : parseFloat(t.value);
       if (v !== null && (isNaN(v) || v < 0 || v > a.max)) { t.classList.add("bad"); return notify("err", `Enter a score from 0 to ${a.max}`); }
@@ -604,12 +688,12 @@ async function checkUpdate(quiet) {
   try {
     const { check } = await import("@tauri-apps/plugin-updater");
     const u = await check({ timeout: 20000 });
-    if (!u) { if (!quiet) notify("ok", "Pandu is up to date", `You have the newest version, ${INFO.version}.`); return; }
+    if (!u) { if (!quiet) notify("ok", "E-Pandu is up to date", `You have the newest version, ${INFO.version}.`); return; }
     UPD.pending = u;
     updateChip();
     // Show the update right away the first time it's found, unless the teacher is in the middle of something.
     if (UPD.shown !== u.version && !$("modal").classList.contains("open")) { UPD.shown = u.version; return showUpdate(); }
-    notify("info", `Pandu ${u.version} is available`, "Update now; it takes a minute.", 9000, { label: "Update now", run: showUpdate });
+    notify("info", `E-Pandu ${u.version} is available`, "Update now; it takes a minute.", 9000, { label: "Update now", run: showUpdate });
   } catch { if (!quiet) notify("err", "Couldn't check for updates", "Check the internet connection and try again."); }
 }
 // A "New version" button in the top bar stays until the update is installed.
@@ -623,7 +707,7 @@ function updateChip() {
 function showUpdate() {
   const u = UPD.pending; if (!u) return;
   const notes = (u.body || "").split("\n").map((l) => l.replace(/^[-*]\s*/, "").trim()).filter(Boolean);
-  openM(`<div class="row between"><h2>Pandu ${esc(u.version)} is ready</h2><button class="btn sm" data-act="close">Later</button></div><p class="mute">You have ${esc(INFO.version)}. Your records stay as they are, and a backup is made first.</p>${notes.length ? `<div class="card tint"><b>What's new</b><ul style="margin:10px 0 0;padding-left:20px;line-height:1.8">${notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></div>` : ""}<div><div class="prog" style="background:var(--panel);width:100%"><i id="upbar"></i></div><div class="note" id="uplab">Pandu restarts after updating.</div></div><div class="row"><button class="btn chalk" data-act="install">Update now</button></div>`, true);
+  openM(`<div class="row between"><h2>E-Pandu ${esc(u.version)} is ready</h2><button class="btn sm" data-act="close">Later</button></div><p class="mute">You have ${esc(INFO.version)}. Your records stay as they are, and a backup is made first.</p>${notes.length ? `<div class="card tint"><b>What's new</b><ul style="margin:10px 0 0;padding-left:20px;line-height:1.8">${notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></div>` : ""}<div><div class="prog" style="background:var(--panel);width:100%"><i id="upbar"></i></div><div class="note" id="uplab">E-Pandu restarts after updating.</div></div><div class="row"><button class="btn chalk" data-act="install">Update now</button></div>`, true);
 }
 async function installUpdate(btn) {
   btn.disabled = true;
@@ -633,7 +717,7 @@ async function installUpdate(btn) {
     await UPD.pending.downloadAndInstall((ev) => {
       if (ev.event === "Started") total = ev.data.contentLength || 0;
       if (ev.event === "Progress") { got += ev.data.chunkLength; const p = total ? Math.round((got / total) * 100) : 50; $("upbar").style.width = p + "%"; $("uplab").textContent = `Downloading… ${p}%`; }
-      if (ev.event === "Finished") { $("upbar").style.width = "100%"; $("uplab").textContent = "Installing. Pandu restarts in a moment."; }
+      if (ev.event === "Finished") { $("upbar").style.width = "100%"; $("uplab").textContent = "Installing. E-Pandu restarts in a moment."; }
     });
     const { relaunch } = await import("@tauri-apps/plugin-process");
     await relaunch();
@@ -705,7 +789,7 @@ document.addEventListener("pointercancel", endSwipe);
 /* ================= sign in / create account ================= */
 function showWelcome() {
   const w = $("welcome");
-  w.innerHTML = `<section class="board"><div><div class="mark" style="margin-bottom:18px">${MARK}</div><div class="hi">Pandu</div><h1>Your teaching, in one place</h1><ul><li>Class records that compute grades your school's way</li><li>Attendance in seconds, schedule and tasks</li><li>Lessons, materials and a question bank</li><li>A student app for grades, announcements, work and chat</li><li>Works offline; syncs when you're online</li></ul></div><div class="tray"></div></section>
+  w.innerHTML = `<section class="board"><div><div class="mark" style="margin-bottom:18px">${MARK}</div><div class="hi">E-Pandu</div><h1>Your teaching, in one place</h1><ul><li>Class records that compute grades your school's way</li><li>Attendance in seconds, schedule and tasks</li><li>Lessons, materials and a question bank</li><li>A student app for grades, announcements, work and chat</li><li>Works offline; syncs when you're online</li></ul></div><div class="tray"></div></section>
   <div class="side-form"><div class="tools"><button class="icb" data-act="theme" aria-label="Switch theme" id="themebtn2"></button></div>
    <form id="authform" novalidate><div class="seg" style="width:100%"><button type="button" data-mode="up" class="on" style="flex:1">Create account</button><button type="button" data-mode="in" style="flex:1">Sign in</button></div>
     <div><h1 id="authtitle">Start your free month</h1><p class="mute" id="authsub" style="margin-top:8px">30 days free, then ₱${PRICE_MONTHLY} a month. You need internet just for this first step.</p></div>
@@ -725,7 +809,7 @@ function showWelcome() {
     w.querySelectorAll("[data-mode]").forEach((b) => b.classList.toggle("on", b.dataset.mode === m));
     $("upfields").hidden = m === "in"; $("forgot").hidden = m === "up";
     $("authtitle").textContent = m === "up" ? "Start your free month" : "Welcome back";
-    $("authsub").textContent = m === "up" ? `30 days free, then ₱${PRICE_MONTHLY} a month. You need internet just for this first step.` : "Sign in with your Pandu account.";
+    $("authsub").textContent = m === "up" ? `30 days free, then ₱${PRICE_MONTHLY} a month. You need internet just for this first step.` : "Sign in with your E-Pandu account.";
     $("ubtn").textContent = m === "up" ? "Create account" : "Sign in";
     $("u_pw").autocomplete = m === "up" ? "new-password" : "current-password";
   };
@@ -755,12 +839,12 @@ function showWelcome() {
         w.classList.add("hide");
         if (!location.hash) history.replaceState(null, "", "#today");
         await render();
-        notify("ok", mode === "up" ? `Welcome to Pandu, ${acc.name.split(" ")[0] || "teacher"}!` : "Welcome back!", acc.plan === "trial" ? `Your free trial runs until ${fmtDate(acc.trialEnds, { month: "long", day: "numeric" })}.` : "You're signed in.", 6000);
+        notify("ok", mode === "up" ? `Welcome to E-Pandu, ${acc.name.split(" ")[0] || "teacher"}!` : "Welcome back!", acc.plan === "trial" ? `Your free trial runs until ${fmtDate(acc.trialEnds, { month: "long", day: "numeric" })}.` : "You're signed in.", 6000);
         syncNow().then(() => render(true));
       } catch (x) {
         if (x.unconfirmed) { mailNote(email, true); return notify("err", "Confirm your email first", "Open the link we sent you, then sign in."); }
         const m = errText(x);
-        show(/failed to fetch|network/i.test(m) ? "No internet connection. Connect once to create or sign in to your account; after that Pandu works offline." : m.includes("already registered") ? "That email already has an account. Choose Sign in." : m);
+        show(/failed to fetch|network/i.test(m) ? "No internet connection. Connect once to create or sign in to your account; after that E-Pandu works offline." : m.includes("already registered") ? "That email already has an account. Choose Sign in." : m);
       }
     });
   };
@@ -783,7 +867,7 @@ function remindTasks() {
     INFO = await call("info");
     bar.style.width = "100%"; st.textContent = "Ready";
     await sleep(350);
-  } catch (e) { st.textContent = "Pandu couldn't open your records: " + errText(e); return; }
+  } catch (e) { st.textContent = "E-Pandu couldn't open your records: " + errText(e); return; }
   $("splash").classList.add("hide");
   if (import.meta.env.DEV && location.search.includes("devaccount") && !kv("account")) await kvSet("account", { userId: "dev", email: "teacher@example.com", name: "Prof. Sample Teacher", school: "Sample College", plan: location.search.includes("expired") ? "trial" : "trial", trialEnds: new Date(Date.now() + (location.search.includes("expired") ? -1 : 25) * 86400000).toISOString(), paidUntil: null });
   if (!kv("account")) return showWelcome();

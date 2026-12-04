@@ -78,7 +78,7 @@ jobs:
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           target_commitish: ${{ github.sha }}
-          name: Pandu ${{ steps.version.outputs.tag }}
+          name: E-Pandu ${{ steps.version.outputs.tag }}
           body_path: RELEASE_NOTES.md
           make_latest: true
           overwrite_files: true

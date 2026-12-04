@@ -3,7 +3,7 @@
 import { esc, icon, hm, mins, days1, dayName, fmtDate, fmtTime, ago, bytes, todayISO, DAYS } from "./ui.js";
 import { all, byId, ofClass, kv } from "./db.js";
 import { compPct, termPct, transmute, passing, missingCount, attendanceOf, atRisk, finalPct, TERMS, DEFAULT_TRANS, PERIOD_SETS, termsOf, lastTerm, periodWeights } from "./grades.js";
-import { accountActive, daysLeft, SYNC } from "./cloud.js";
+import { accountActive, daysLeft, SYNC, classShared } from "./cloud.js";
 import { STUDENT_SITE, PRICE_MONTHLY } from "./shared/config.js";
 
 export const MARK = `<svg viewBox="0 0 32 32" fill="none" stroke="#1e3d36" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8c4-2 8-2 12 1 4-3 8-3 12-1v17c-4-2-8-2-12 1-4-3-8-3-12-1z"/><path d="M16 9v17"/></svg>`;
@@ -67,7 +67,7 @@ export function today() {
   }
   const tasks = all("tasks").filter((t) => !t.done).sort((a, b) => (a.due || "9").localeCompare(b.due || "9"));
   const newWork = all("submissions").filter((x) => !x.seen && x.score == null).length;
-  if (!classes().length) return `<section class="board"><div><div class="hi">${greet}${first ? ", " + esc(first) : ""}</div><h1>Welcome to Pandu</h1><p>Start by adding your first class. Then add your students, and Pandu keeps your class record, attendance and lessons in one place.</p></div><div class="row"><button class="btn chalk" data-act="newclass">+ Add your first class</button></div><div class="tray"></div></section>`;
+  if (!classes().length) return `<section class="board"><div><div class="hi">${greet}${first ? ", " + esc(first) : ""}</div><h1>Welcome to E-Pandu</h1><p>Start by adding your first class. Then add your students, and E-Pandu keeps your class record, attendance and lessons in one place.</p></div><div class="row"><button class="btn chalk" data-act="newclass">+ Add your first class</button></div><div class="tray"></div></section>`;
   return `<section class="board"><div><div class="hi">${greet}${first ? ", " + esc(first) : ""}</div><h1>${todays.length ? `You have ${todays.length} class${todays.length > 1 ? "es" : ""} today` : "No classes today"}</h1><p>${now.toLocaleDateString("en-PH", { weekday: "long", month: "long", day: "numeric", year: "numeric" })}${next ? ` · Next: <b>${esc(next.code)}</b> at ${hm(next.start)}` : ""}</p></div>
    ${todays.length ? `<div class="row"><button class="btn chalk" data-act="quickatt" data-id="${(todays.find((c) => mins(c.end) > nowM) || todays[0]).id}">${icon("att")} Take attendance</button></div>` : ""}<div class="tray"></div></section>
   ${classes().filter(isLive).map((c) => liveBar(c, true)).join("")}
@@ -98,7 +98,7 @@ export function classList() {
     return `<a class="card classcard" href="#class-${c.id}" style="--c:${c.color}"><div><div class="code">${esc(c.code)} · ${esc(c.section)}</div><h3>${esc(c.title)}</h3><div class="small mute" style="margin-top:4px">${sched(c)}${c.room ? " · " + esc(c.room) : ""}</div></div>
     <div class="minis"><div><b>${st.length}</b><span>Students</span></div><div><b>${ps.length ? (ps.reduce((a, b) => a + b, 0) / ps.length).toFixed(1) + "%" : "—"}</b><span>Class average</span></div><div><b style="color:${risk ? "var(--red)" : "inherit"}">${risk}</b><span>At risk</span></div></div></a>`;
   }).join("")}</div>` : empty("No classes yet", "Add each class you teach this semester: the subject, section and schedule.", `<button class="btn pri" data-act="newclass">+ Add a class</button>`))
-  + (archived.length ? `<div class="card"><h2>Archived classes</h2><div class="list" style="margin-top:8px">${archived.map((c) => `<div class="row between" style="padding:12px 0"><span>${esc(c.code)} · ${esc(c.section)} · ${esc(c.title)} <span class="mute small">${esc(c.termLabel || "")}</span></span><button class="btn sm" data-act="unarchive" data-id="${c.id}">Bring back</button></div>`).join("")}</div></div>` : "");
+  + (archived.length ? `<div class="card"><h2>Archived classes</h2><div class="list" style="margin-top:8px">${archived.map((c) => `<div class="row between" style="padding:12px 0"><span>${esc(c.code)} · ${esc(c.section)} · ${esc(c.title)} <span class="mute small">${esc(c.termLabel || "")}</span></span><div class="row">${c.deleting ? "" : `<button class="btn sm" data-act="unarchive" data-id="${c.id}">Bring back</button>`}<button class="btn sm danger" data-act="prepare-class-delete" data-id="${c.id}">${c.deleting ? "Finish deletion" : "Delete permanently"}</button></div></div>`).join("")}</div></div>` : "");
 }
 
 export function classForm(c) {
@@ -122,9 +122,9 @@ export function liveBar(c, withName) {
 }
 export function meetForm(c) {
   return `<div class="row between"><h2>Start a meeting for ${esc(c.code)}</h2><button class="btn sm" data-act="close">Close</button></div>
-  <p class="mute">Students in ${esc(c.code)} · ${esc(c.section)} get a notification and a Join button. The meeting opens in its own window, so you can keep using Pandu while you teach.</p>
+  <p class="mute">Students in ${esc(c.code)} · ${esc(c.section)} get a notification and a Join button. The meeting opens in its own window, so you can keep using E-Pandu while you teach.</p>
   <label>What's it for<input id="m_title" value="Class meeting" placeholder="e.g. Online class: Stacks and queues"></label>
-  <label class="check"><input type="radio" name="m_kind" value="guro" checked> <span><b>Pandu meeting</b> (free, no time limit). The first time, Jitsi asks you to sign in with Google, GitHub or Facebook to start it. Students don't need an account.</span></label>
+  <label class="check"><input type="radio" name="m_kind" value="guro" checked> <span><b>E-Pandu meeting</b> (free, no time limit). The first time, Jitsi asks you to sign in with Google, GitHub or Facebook to start it. Students don't need an account.</span></label>
   <label class="check"><input type="radio" name="m_kind" value="own"> <span><b>My own link</b> (Google Meet, Zoom, Teams…)</span></label>
   <input id="m_url" placeholder="Paste your meeting link, e.g. https://meet.google.com/abc-defg-hij" hidden>
   <div class="card tint small"><b>To present:</b> in the meeting, click <b>Share screen</b> and pick your PowerPoint or a window. Students see it while you keep working.</div>
@@ -133,11 +133,11 @@ export function meetForm(c) {
 
 export function classPage(id) {
   const c = byId("classes", id);
-  if (!c) return classList();
+  if (!c || c.deleting) return classList();
   if (!termsOf(c).includes(S.cls.term)) S.cls.term = termsOf(c).includes("Midterm") ? "Midterm" : termsOf(c)[0];
   const tabs = [["stream", "Stream"], ["record", "Class record"], ["work", "Assignments"], ["students", "Students"], ["attendance", "Attendance"], ["lessons", "Lessons & materials"], ["grading", "Grading setup"]];
   const body = { stream: streamTab, record: recordTab, work: workTab, students: studentsTab, attendance: attTab, lessons: lessonsTab, grading: gradingTab }[S.cls.tab](c);
-  return `<div class="head"><div><div style="color:${c.color};font-weight:700">${esc(c.code)} · ${esc(c.section)}</div><h1>${esc(c.title)}</h1><p>${sched(c)}${c.room ? " · " + esc(c.room) : ""} · ${students(c.id).length} students</p></div><div class="row"><button class="btn" data-act="editclass" data-id="${c.id}">Edit class</button>${isLive(c) ? "" : `<button class="btn" data-act="startmeet" data-id="${c.id}">${icon("video")} Start meeting</button>`}<button class="btn chalk" data-act="quickatt" data-id="${c.id}">${icon("att")} Take attendance</button></div></div>
+  return `<div class="head"><div><div style="color:${c.color};font-weight:700">${esc(c.code)} · ${esc(c.section)}</div><h1>${esc(c.title)}</h1><p>${sched(c)}${c.room ? " · " + esc(c.room) : ""} · ${students(c.id).length} students</p></div><div class="row"><button class="btn" data-act="editclass" data-id="${c.id}">Edit class</button>${!classShared(c.id) ? `<button class="btn" data-act="shareclass" data-id="${c.id}">Share with students</button>` : ""}${isLive(c) ? "" : `<button class="btn" data-act="startmeet" data-id="${c.id}">${icon("video")} Start meeting</button>`}<button class="btn chalk" data-act="quickatt" data-id="${c.id}">${icon("att")} Take attendance</button></div></div>
   ${liveBar(c)}
   <div class="tabs">${tabs.map((t) => `<button data-ctab="${t[0]}" class="${S.cls.tab === t[0] ? "on" : ""}">${t[1]}</button>`).join("")}</div>${body}`;
 }
@@ -160,7 +160,7 @@ function recordTab(c) {
   const term = S.cls.term, comps = c.terms?.[term]?.comps || [], sc = scoresOf(c.id), att = attOf(c.id);
   const st = students(c.id).filter((s) => S.cls.filter === "all" || (S.cls.filter === "risk" && atRisk(c, term, sc[s.id], attendanceOf(att, s.id))) || (S.cls.filter === "missing" && missingCount(c, term, sc[s.id])));
   const pub = c.published?.[term], pend = c.pending?.[term];
-  const pubbar = pend ? `<div class="pubbar"><div><b>${pend === "hide" ? "Hiding" : "Publishing"} ${term.toLowerCase()} grades…</b><div class="small mute">This finishes the next time Pandu syncs.</div></div></div>`
+  const pubbar = pend ? `<div class="pubbar"><div><b>${pend === "hide" ? "Hiding" : "Publishing"} ${term.toLowerCase()} grades…</b><div class="small mute">This finishes the next time E-Pandu syncs.</div></div></div>`
     : pub ? `<div class="pubbar"><div><b>Students can see their ${term.toLowerCase()} grades</b><div class="small mute">Published ${fmtDate(pub, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}. Later changes stay private until you publish again.</div></div><div class="row"><button class="btn sm" data-act="unpub" data-id="${c.id}">Hide from students</button><button class="btn sm pri" data-act="pub" data-id="${c.id}">Publish changes</button></div></div>`
     : `<div class="pubbar no"><div><b>Students can't see these grades yet</b><div class="small mute">Finish encoding, then publish. Each student sees only their own scores.</div></div><button class="btn sm pri" data-act="pub" data-id="${c.id}">Publish ${term.toLowerCase()} grades</button></div>`;
   const items = comps.flatMap((cp) => cp.items);
@@ -260,7 +260,7 @@ function lessonsTab(c) {
   }
   if (t === "files") {
     const files = ofClass("files", c.id);
-    return `<div class="row between">${sub}<button class="btn sm pri" data-act="addfiles" data-id="${c.id}">+ Add files</button></div><p class="note">Only you see these files. Click <b>Share with class</b> on a file and then <b>Post</b>, and students find it under <b>Materials</b> in this class on the student app.</p><div class="card">${files.map((f) => { const ext = (f.name.split(".").pop() || "").toLowerCase(); return `<div class="file"><div class="ft" style="background:${{ pdf: "#c6402b", ppt: "#d9822b", pptx: "#d9822b", doc: "#2f6fd6", docx: "#2f6fd6", xls: "#1f7a4a", xlsx: "#1f7a4a" }[ext] || "#646b66"}">${esc(ext.toUpperCase().slice(0, 4))}</div><div><b>${esc(f.name)}</b><div class="small mute">${bytes(f.size || 0)} · added ${fmtDate(f.added)}</div></div><div class="row"><button class="btn sm" data-act="openfile" data-id="${f.id}">Open</button><button class="btn sm" data-act="sharefile" data-id="${f.id}">Share with class</button><button class="btn sm" data-act="delfile" data-id="${f.id}">Remove</button></div></div>`; }).join("") || '<p class="empty">Keep your syllabus, slides and handouts here. They are copied into Pandu, so they stay with the class.</p>'}</div>`;
+    return `<div class="row between">${sub}<button class="btn sm pri" data-act="addfiles" data-id="${c.id}">+ Add files</button></div><p class="note">Only you see these files. Click <b>Share with class</b> on a file and then <b>Post</b>, and students find it under <b>Materials</b> in this class on the student app.</p><div class="card">${files.map((f) => { const ext = (f.name.split(".").pop() || "").toLowerCase(); return `<div class="file"><div class="ft" style="background:${{ pdf: "#c6402b", ppt: "#d9822b", pptx: "#d9822b", doc: "#2f6fd6", docx: "#2f6fd6", xls: "#1f7a4a", xlsx: "#1f7a4a" }[ext] || "#646b66"}">${esc(ext.toUpperCase().slice(0, 4))}</div><div><b>${esc(f.name)}</b><div class="small mute">${bytes(f.size || 0)} · added ${fmtDate(f.added)}</div></div><div class="row"><button class="btn sm" data-act="openfile" data-id="${f.id}">Open</button><button class="btn sm" data-act="sharefile" data-id="${f.id}">Share with class</button><button class="btn sm" data-act="delfile" data-id="${f.id}">Remove</button></div></div>`; }).join("") || '<p class="empty">Keep your syllabus, slides and handouts here. They are copied into E-Pandu, so they stay with the class.</p>'}</div>`;
   }
   const qs = ofClass("questions", c.id);
   return `<div class="row between">${sub}<div class="row"><button class="btn sm" data-act="addq" data-id="${c.id}">+ Add question</button><button class="btn sm chalk" data-act="mkquiz" data-id="${c.id}" ${qs.length ? "" : "disabled"}>Make a quiz</button></div></div><div class="card">${qs.map((q, i) => `<div class="qitem"><div class="row between" style="flex-wrap:nowrap;align-items:flex-start"><b>${i + 1}. ${esc(q.text)}</b><button class="btn sm" data-act="editq" data-id="${q.id}">Edit</button></div>${q.answer ? `<div class="small mute">Answer: ${esc(q.answer)}</div>` : ""}<div class="chips"><span class="tag">${esc(q.type)}</span>${q.topic ? `<span class="tag blue">${esc(q.topic)}</span>` : ""}<span class="tag ${q.level === "Difficult" ? "bad" : q.level === "Average" ? "warn" : "ok"}">${esc(q.level)}</span></div></div>`).join("") || '<p class="empty">Save your questions here and build quizzes from them, with an answer key.</p>'}</div>`;
@@ -284,6 +284,7 @@ function gradingTab(c) {
 export function threads() {
   const out = [];
   for (const c of classes()) {
+    if (!classShared(c.id)) continue;
     const ms = ofClass("messages", c.id);
     out.push({ key: c.id + "|", c, s: null, msgs: ms.filter((m) => !m.studentId) });
     const by = {};
@@ -320,7 +321,7 @@ export function messages() {
   <div class="convo">${th ? `<div class="ch"><div><b>${th.s ? esc(`${th.s.first} ${th.s.last}`) : esc(th.c.code + " · " + th.c.section + " class chat")}</b><div class="small mute">${esc(th.c.code)} · ${esc(th.c.section)}${th.s ? "" : " · " + students(th.c.id).filter((s) => s.joined).length + " students on the app"}</div></div><div class="row"><a class="btn sm" href="#class-${th.c.id}">Open class</a><button class="dots big" data-act="tchatmenu" title="Chat options">${icon("more")}</button></div></div>
    <div class="msgs" id="msgs">${th.msgs.map((m) => tMsg(m, th)).join("") || '<p class="mute" style="margin:auto">No messages yet.</p>'}</div>
    <div class="composer tcomp">${S.msg.edit ? `<div class="replybar edit"><div><b>Editing your message</b></div><button class="x" data-act="cancelcompose" title="Cancel">×</button></div>` : S.msg.reply ? `<div class="replybar"><div><b>Replying to ${esc(tWho(S.msg.reply, th))}</b><span>${esc(S.msg.reply.body)}</span></div><button class="x" data-act="cancelcompose" title="Cancel reply">×</button></div>` : ""}<div class="crow"><input id="msgin" placeholder="${S.msg.edit ? "Edit your message" : "Write a message"}" autocomplete="off" value="${S.msg.edit ? esc(byId("messages", S.msg.edit)?.body || "") : ""}"><button class="btn pri" data-act="send">${S.msg.edit ? "Save" : "Send"}</button></div></div>` : ""}</div></div>
-  <p class="note">Pandu checks for new messages every minute while you're online. Messages you write offline are sent when you reconnect.</p>`;
+  <p class="note">E-Pandu checks for new messages every minute while you're online. Messages you write offline are sent when you reconnect.</p>`;
 }
 
 /* ---------- Schedule & tasks ---------- */
@@ -333,7 +334,7 @@ export function schedule() {
   <div class="g2"><div class="card"><h2>This week</h2><div class="scroll" style="margin-top:14px"><div class="tt" style="min-width:560px"><div class="dh"></div>${DAYS.map((d) => `<div class="dh ${d === today ? "today" : ""}">${d}</div>`).join("")}
    <div>${Array.from({ length: H }, (_, i) => `<div class="hr">${(H0 + i) % 12 || 12}${H0 + i < 12 ? "am" : "pm"}</div>`).join("")}</div>
    ${DAYS.map((d) => `<div class="col" style="height:${row * H}px">${Array.from({ length: H }, (_, i) => `<i style="top:${i * row}px"></i>`).join("")}${ev.filter((x) => x.d === d).map((x) => `<div class="blk" style="--c:${x.c.color};top:${Math.max(0, pos(x.s))}px;height:${Math.max(24, pos(x.e) - pos(x.s) - 3)}px" data-goto="class-${x.c.id}"><b>${esc(x.c.code)}</b>${esc(x.c.section)}${x.c.room ? " · " + esc(x.c.room) : ""}</div>`).join("")}</div>`).join("")}</div></div></div>
-  <div class="card"><h2>Tasks</h2><p>Deadlines and reminders. Pandu reminds you on the day before when it's open.</p><div style="margin-top:8px">${tasks.map(taskRow).join("") || '<p class="mute" style="padding:14px 0">No tasks yet.</p>'}</div></div></div>`;
+  <div class="card"><h2>Tasks</h2><p>Deadlines and reminders. E-Pandu reminds you on the day before when it's open.</p><div style="margin-top:8px">${tasks.map(taskRow).join("") || '<p class="mute" style="padding:14px 0">No tasks yet.</p>'}</div></div></div>`;
 }
 export function taskForm(t) {
   const x = t || { title: "", due: "", classId: "", important: false, remind: true };
@@ -385,7 +386,8 @@ function classProgress() {
 
 export function account(info) {
   const acc = kv("account") || {}, active = accountActive(acc), left = daysLeft(acc);
-  const planText = acc.plan === "free" ? "Free account" : acc.paidUntil && new Date(acc.paidUntil) > new Date() ? `Subscribed until ${fmtDate(acc.paidUntil, { month: "long", day: "numeric", year: "numeric" })}` : active ? `Free trial · ${left} day${left === 1 ? "" : "s"} left` : "Subscription ended";
+  const subscribed = Date.parse(acc.paidUntil) > Date.now();
+  const planText = subscribed ? `Paid through ${fmtDate(acc.paidUntil, { month: "long", day: "numeric", year: "numeric" })}` : active ? `Free trial · ${left} day${left === 1 ? "" : "s"} left` : "Basic";
   return head("Account", "Your profile, subscription, backups and the app.") + `<div class="g2"><div style="display:grid;gap:24px">
    <div class="card pcard"><div class="row" style="gap:20px;flex-wrap:nowrap"><div class="pav"><div class="av xl">${myFace()}</div><label class="camera" title="Change photo">${icon("cam")}<input type="file" accept="image/*" id="tphoto"></label></div><div><h2>${esc(acc.name || "Your profile")}</h2><p class="mute">${esc(acc.school || "")}${acc.school ? " · " : ""}${esc(acc.email || "")}</p><div class="row" style="margin-top:10px"><label class="btn sm">${icon("cam")} ${acc.photo ? "Change photo" : "Add a photo"}<input type="file" accept="image/*" id="tphoto2" hidden></label>${acc.photo ? '<button class="btn sm" data-act="trmphoto">Remove</button>' : ""}</div></div></div>
     <p class="note" style="margin-top:12px">Your name and photo show to your students on class cards, announcements and chat.</p>
@@ -393,18 +395,18 @@ export function account(info) {
     <div class="setrow"><span>Dark mode</span><button class="switch ${document.documentElement.classList.contains("dark") ? "on" : ""}" data-act="theme" role="switch" title="Dark mode"><i></i></button></div>
     <div class="setrow"><span>Password</span><button class="btn sm" data-act="tpwform">Change password</button></div></div>
    <div class="card ${active ? "" : "tint"}"><div class="row between"><h2>Subscription</h2><span class="tag ${active ? (acc.plan === "trial" ? "warn" : "ok") : "bad"}">${planText}</span></div>
-    ${acc.plan === "free" ? '<p class="mute" style="margin-top:10px">Your account is free. Thank you for using Pandu!</p>' : `<p style="margin-top:10px">Pandu is <b>₱${PRICE_MONTHLY} a month</b> after the 30-day free trial. ${active ? "Everything keeps working while your trial or subscription is on." : "You can still open, print and export everything, but changes and the student app are paused until you subscribe."}</p>
-    <div class="row" style="margin-top:12px">${!active ? '<button class="btn pri" data-act="subscribe">Subscribe with Polar</button>' : ""}${acc.polarCustomer ? '<button class="btn" data-act="manage-billing">Manage Polar subscription</button>' : ""}</div>
-    <p class="small mute">Polar shows your total at checkout. Return to Pandu and choose Sync after paying.</p>
+    <div class="g2"><div><h3>Basic · ₱0</h3><p>Gradebooks, attendance, lessons, schedules, reports, and backups stay on this computer.</p></div><div><h3>Subscription · ₱${PRICE_MONTHLY}/month</h3><p>Share selected classes, publish grades and materials, receive assignments, and message students.</p></div></div>
+    <div class="row" style="margin-top:12px">${!subscribed ? '<button class="btn pri" data-act="subscribe">Subscribe with Polar</button>' : ""}${acc.polarCustomer ? '<button class="btn" data-act="manage-billing">Manage Polar subscription</button>' : ""}<button class="btn" data-act="check-subscription">Check subscription</button></div>
+    <p class="small mute">Return to E-Pandu after paying. Student features unlock when Polar confirms payment.</p>
     <details style="margin-top:14px"><summary>Pay through GCash or bank transfer</summary><p class="small mute">Ask for the account details, then send your payment reference for review.</p>
     <div class="form" style="margin-top:14px"><label>Months<select id="pay_m">${[1, 3, 6, 12].map((m) => `<option value="${m}">${m} month${m > 1 ? "s" : ""} · ₱${(m * PRICE_MONTHLY).toLocaleString()}</option>`).join("")}</select></label><label>Payment reference no.<input id="pay_ref" placeholder="e.g. 1009 876 543210"></label></div>
-    <div class="row" style="margin-top:12px"><button class="btn chalk" data-act="sendpay">Send payment reference</button><button class="btn" data-act="askpay">Ask for payment details</button></div></details>`}</div>
+    <div class="row" style="margin-top:12px"><button class="btn chalk" data-act="sendpay">Send payment reference</button><button class="btn" data-act="askpay">Ask for payment details</button></div></details></div>
    <div class="card"><h2>Student app</h2><p>Students open this on their phones, sign up, and join with each class code.</p><div class="row between" style="margin-top:14px"><b style="overflow-wrap:anywhere">${esc(STUDENT_SITE)}</b><div class="row"><button class="btn sm" data-act="copysite">Copy link</button><button class="btn sm" data-act="opensite">Open</button></div></div></div>
   </div><div style="display:grid;gap:24px">
    ${classProgress()}
-   <div class="card"><h2>Sync</h2><p>${SYNC.state === "ok" ? "Everything is up to date." : SYNC.state === "offline" ? "You're offline. Your work is saved on this computer." : SYNC.state === "expired" ? SYNC.error : SYNC.state === "error" ? "The last sync had a problem: " + esc(SYNC.error) : "Pandu syncs every minute while you're online."}</p><div class="row between" style="margin-top:14px"><span class="mute small">Last sync: ${ago(kv("lastSync"))}${SYNC.pending ? ` · ${SYNC.pending} change${SYNC.pending > 1 ? "s" : ""} waiting` : ""}</span><button class="btn sm pri" data-act="sync">${icon("sync")} Sync now</button></div></div>
+   <div class="card"><h2>Sync</h2><p>${SYNC.state === "ok" ? "Everything is up to date." : SYNC.state === "offline" ? "You're offline. Your work is saved on this computer." : SYNC.state === "expired" ? SYNC.error : SYNC.state === "error" ? "The last sync had a problem: " + esc(SYNC.error) : "E-Pandu syncs every minute while you're online."}</p><div class="row between" style="margin-top:14px"><span class="mute small">Last sync: ${ago(kv("lastSync"))}${SYNC.pending ? ` · ${SYNC.pending} change${SYNC.pending > 1 ? "s" : ""} waiting` : ""}</span><button class="btn sm pri" data-act="sync">${icon("sync")} Sync now</button></div></div>
    <div class="card"><h2>Backups</h2><p>A copy of your records is saved on this computer every day (the newest 30 are kept).</p><div class="list" style="margin-top:12px" id="backuplist">${(info.backups || []).slice(0, 6).map((b) => `<div class="row between" style="padding:10px 0"><span class="small">${esc(b.name)} <span class="mute">${bytes(b.size)}</span></span><button class="btn sm" data-act="restore" data-name="${esc(b.name)}">Restore</button></div>`).join("") || '<p class="mute small">No backups yet.</p>'}</div><div class="row" style="margin-top:12px"><button class="btn sm pri" data-act="backup">Back up now</button><button class="btn sm" data-act="openfolder" data-which="backups">${icon("folder")} Open folder</button></div></div>
-   <div class="card"><h2>About Pandu</h2><p>Version ${esc(info.version || "")}. Your class records stay on this computer and work without internet. Only what you share reaches the student app.</p>
+   <div class="card"><h2>About E-Pandu</h2><p>Version ${esc(info.version || "")}. Your class records stay on this computer and work without internet. Only what you share reaches the student app.</p>
     <div class="kv" style="display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px 18px;margin-top:14px"><span class="mute">Developer</span><b>Fatima Reedzqha Asaad</b><span class="mute">Data folder</span><b style="overflow-wrap:anywhere;font-weight:500" class="small">${esc(info.dataFolder || "")}</b></div>
     <div class="row" style="margin-top:16px"><button class="btn sm" data-act="checkupdate">Check for updates</button><button class="btn sm chalk" data-act="feedback">Send feedback</button></div></div>
   </div></div>`;

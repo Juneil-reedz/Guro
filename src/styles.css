@@ -266,7 +266,8 @@ input.bad,select.bad,textarea.bad{border-color:var(--red);box-shadow:0 0 0 3px c
 #splash .mark{width:88px;height:88px;border-radius:26px;margin:0 auto 18px}#splash .mark svg{width:52px;height:52px}
 #splash h1{font-size:52px;color:#fff}#splash p{color:#d5e3da}
 .prog{height:8px;border-radius:4px;background:#ffffff22;overflow:hidden;width:min(300px,70vw);margin:22px auto 10px}.prog i{display:block;height:100%;width:0;background:var(--chalk);transition:width .3s}
-.ro .page input:not(#gs),.ro .page textarea,.ro .page select{pointer-events:none;opacity:.8}
+.paid-crown{display:inline-flex;align-items:center;color:var(--chalk-d);margin-inline-start:.45em;flex:none}
+.paid-crown svg{width:16px;height:16px;flex:none}
 #printarea{display:none}
 @media print{body *{visibility:hidden}#printarea,#printarea *{visibility:visible}#printarea{display:block;position:absolute;inset:0;background:#fff;color:#000;font:11pt/1.4 Lexend,sans-serif}#printarea table{width:100%;border-collapse:collapse}#printarea th,#printarea td{border:1px solid #999;padding:4px 6px;font-size:9.5pt;text-align:left}#printarea h1{font-size:16pt;margin:0 0 4pt}#printarea .pm{color:#444;font-size:10pt;margin-bottom:10pt}#printarea .num{text-align:right}@page{size:A4;margin:12mm}}
 @media(max-width:860px){.gate{grid-template-columns:minmax(0,1fr);overflow:auto}.gate .board{border-right:0;border-bottom:8px solid #8a6b3f}.gate .board ul{display:none}}

@@ -46,7 +46,7 @@ create or replace function public.teacher_active(t uuid) returns boolean
 language sql stable security definer set search_path = public as $$
   select exists (
     select 1 from public.teachers x where x.id = t
-      and (x.plan = 'free' or x.trial_ends > now() or greatest(x.paid_until, x.polar_paid_until) > now())
+      and ((x.plan <> 'free' and x.trial_ends > now()) or greatest(x.paid_until, x.polar_paid_until) > now())
   );
 $$;
 
@@ -113,12 +113,16 @@ alter table public.roster add column if not exists student_email text not null d
 
 create or replace function public.in_class(c uuid) returns boolean
 language sql stable security definer set search_path = public as $$
-  select exists (select 1 from public.roster r where r.class_id = c and r.student_user = auth.uid() and r.approved and not r.removed);
+  select exists (select 1 from public.roster r join public.classes k on k.id = r.class_id
+    where r.class_id = c and r.student_user = auth.uid() and r.approved and not r.removed and not k.archived
+      and public.teacher_active(k.teacher_id));
 $$;
 
 create or replace function public.my_roster(r uuid) returns boolean
 language sql stable security definer set search_path = public as $$
-  select exists (select 1 from public.roster x where x.id = r and x.student_user = auth.uid() and x.approved and not x.removed);
+  select exists (select 1 from public.roster x join public.classes k on k.id = x.class_id
+    where x.id = r and x.student_user = auth.uid() and x.approved and not x.removed and not k.archived
+      and public.teacher_active(k.teacher_id));
 $$;
 
 create or replace function public.roster_class(r uuid) returns uuid
@@ -134,6 +138,7 @@ begin
   if auth.uid() is null then raise exception 'Please sign in first.'; end if;
   select * into c from public.classes where upper(replace(join_code, '-', '')) = upper(replace(trim(p_code), '-', '')) and not archived;
   if not found then raise exception 'That class code was not found. Check it with your teacher.'; end if;
+  if not public.teacher_active(c.teacher_id) then raise exception 'This class is temporarily unavailable.'; end if;
   select * into r from public.roster where class_id = c.id and upper(trim(student_no)) = upper(trim(p_student_no)) and not removed;
   if not found then raise exception 'Your student number is not on this class list yet. Ask your teacher to add you.'; end if;
   if r.student_user is not null and r.student_user <> auth.uid() then
@@ -149,6 +154,7 @@ language sql stable security definer set search_path = public as $$
   select c.id, c.code, c.title, c.section, c.teacher_name, r.student_no, r.joined_at
   from public.roster r join public.classes c on c.id = r.class_id
   where r.student_user = auth.uid() and not r.approved and not r.removed and not c.archived
+    and public.teacher_active(c.teacher_id)
   order by r.joined_at;
 $$;
 
@@ -407,7 +413,7 @@ begin
   if not public.is_admin() then raise exception 'Only the administrator can see this.'; end if;
   return query
     select t.id, t.email, t.name, t.school,
-      case when t.plan <> 'free' and t.polar_paid_until > now() then 'paid' else t.plan end,
+      case when t.polar_paid_until > now() then 'paid' else t.plan end,
       t.trial_ends, greatest(t.paid_until, t.polar_paid_until), public.teacher_active(t.id),
       (select count(*) from public.classes c where c.teacher_id = t.id and not c.archived),
       (select count(*) from public.roster r join public.classes c on c.id = r.class_id where c.teacher_id = t.id and r.student_user is not null),

@@ -1,5 +1,5 @@
 // The teacher's account, subscription and sync with the cloud (Supabase).
-// Pandu works offline; this runs whenever the computer is online.
+// E-Pandu works offline; this runs whenever the computer is online.
 
 import { createClient } from "@supabase/supabase-js";
 import { SUPABASE_URL, SUPABASE_KEY, STUDENT_SITE } from "./shared/config.js";
@@ -23,27 +23,28 @@ function friendly(e) {
 
 export function accountActive(acc = kv("account")) {
   if (!acc) return false;
-  if (acc.plan === "free") return true;
   const now = Date.now();
-  return new Date(acc.trialEnds).getTime() > now || (acc.paidUntil && new Date(acc.paidUntil).getTime() > now);
+  return (acc.plan !== "free" && Date.parse(acc.trialEnds) > now) || Date.parse(acc.paidUntil) > now;
 }
 export function daysLeft(acc = kv("account")) {
-  if (!acc || acc.plan === "free") return null;
-  const end = Math.max(new Date(acc.trialEnds).getTime(), acc.paidUntil ? new Date(acc.paidUntil).getTime() : 0);
+  if (!acc) return null;
+  const end = Math.max(acc.plan === "free" ? 0 : Date.parse(acc.trialEnds) || 0, Date.parse(acc.paidUntil) || 0);
+  if (!end) return null;
   return Math.ceil((end - Date.now()) / 86400000);
 }
 
 function toAccount(row, email) {
   const paidUntil = [row.paid_until, row.polar_paid_until].filter(Boolean).sort((a, b) => Date.parse(b) - Date.parse(a))[0] || null;
-  const plan = row.plan !== "free" && Date.parse(row.polar_paid_until) > Date.now() ? "paid" : row.plan;
-  return { userId: row.id, email: row.email || email, name: row.name, school: row.school, plan, trialEnds: row.trial_ends, paidUntil, polarCustomer: Boolean(row.polar_customer_id), checkedAt: new Date().toISOString() };
+  const plan = Date.parse(row.polar_paid_until) > Date.now() ? "paid" : row.plan;
+  return { userId: row.id, email: row.email || email, name: row.name, school: row.school, plan, trialEnds: row.trial_ends, paidUntil, polarPaidUntil: row.polar_paid_until, polarCustomer: Boolean(row.polar_customer_id), checkedAt: new Date().toISOString() };
 }
 
-export async function polarBilling(manage = false) {
+export async function polarBilling(manage = false, upgrade = false) {
   const { data, error } = await sb.auth.getSession();
-  if (error || !data.session) throw new Error("Sign in to Pandu again to open billing.");
+  if (error || !data.session) throw new Error("Sign in to E-Pandu again to open billing.");
   const endpoint = new URL("/api/polar-checkout", STUDENT_SITE);
   if (manage) endpoint.searchParams.set("action", "manage");
+  else if (upgrade) endpoint.searchParams.set("action", "upgrade");
   const response = await fetch(endpoint, { method: "POST", headers: { Authorization: "Bearer " + data.session.access_token } });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || "Couldn't open online billing.");
@@ -59,7 +60,7 @@ async function claimComputer(userId) {
   const hasData = (D.docs.classes || []).length > 0;
   if (owner && owner !== userId && hasData) {
     await sb.auth.signOut();
-    throw new Error("This computer's Pandu records belong to another teacher account. Sign in with that account.");
+    throw new Error("This computer's E-Pandu records belong to another teacher account. Sign in with that account.");
   }
   await kvSet("owner", userId);
 }
@@ -148,8 +149,8 @@ async function emailFeedback(kind, body, app, email) {
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({
         access_key: WEB3FORMS_KEY,
-        subject: kind === "Payment" ? `Pandu payment from ${who}` : `Pandu ${String(kind).toLowerCase()} from ${who}`,
-        from_name: "Pandu",
+        subject: kind === "Payment" ? `E-Pandu payment from ${who}` : `E-Pandu ${String(kind).toLowerCase()} from ${who}`,
+        from_name: "E-Pandu",
         email,
         replyto: email,
         Kind: kind,
@@ -197,8 +198,24 @@ const row = {
   assignments: (a) => ({ id: a.id, class_id: a.classId, title: a.title, instructions: a.instructions || "", due_at: a.due ? new Date(a.due).toISOString() : null, max_score: +a.max || 100, term: a.term || "", files: (a.files || []).filter((f) => f.remote).map((f) => ({ name: f.name, size: f.size, path: f.remote })), deleted: !!a._deleted }),
 };
 
+export const classShared = (id) => !!id && (byId("classes", id)?.cloudShared === true || kv("sharedClasses", []).includes(id));
+
+async function loadPreviouslyShared(userId) {
+  if (kv("sharedClassesOwner") === userId) return;
+  const ids = [];
+  for (let offset = 0; ; offset += 500) {
+    const { data, error } = await sb.from("classes").select("id").eq("teacher_id", userId).order("id").range(offset, offset + 499);
+    if (error) throw error;
+    ids.push(...data.map(({ id }) => id));
+    if (data.length < 500) break;
+  }
+  await kvSet("sharedClasses", ids);
+  await kvSet("sharedClassesOwner", userId);
+}
+
 async function push() {
-  const dirty = await call("dirty");
+  const dirty = (await call("dirty")).filter(({ coll, doc }) =>
+    coll === "classes" ? !doc.deleting && (doc.cloudShared || classShared(doc.id)) : classShared(doc.classId) && !byId("classes", doc.classId)?.deleting);
   SYNC.pending = dirty.length;
   const by = {};
   for (const d of dirty) (by[d.coll] = by[d.coll] || []).push(d.doc);
@@ -251,6 +268,7 @@ async function push() {
 /** Grades the teacher asked to publish (or hide) are sent after everything else is in the cloud. */
 async function publishPending() {
   for (const cls of all("classes")) {
+    if (cls.deleting || !classShared(cls.id)) continue;
     const pend = cls.pending || {};
     if (!Object.keys(pend).length) continue;
     const published = { ...(cls.published || {}) };
@@ -272,7 +290,7 @@ async function publishPending() {
 }
 
 async function pull() {
-  const ids = all("classes").filter((c) => !c.archived).map((c) => c.id);
+  const ids = all("classes").filter((c) => !c.archived && classShared(c.id)).map((c) => c.id);
   if (!ids.length) return { messages: 0, submissions: 0 };
   const cur = kv("cursor", {}) || {};
   // Who has joined on the student app, and who is waiting for the teacher's approval.
@@ -330,6 +348,10 @@ export function syncNow() {
       const { data: s } = await sb.auth.getSession();
       if (!s.session) { SYNC.state = "signedout"; return null; }
       await refreshAccount();
+      if (kv("account")?.userId !== s.session.user.id || !accountActive()) {
+        SYNC.state = "basic"; SYNC.pending = 0; return null;
+      }
+      await loadPreviouslyShared(s.session.user.id);
       await push();
       await publishPending();
       const got = await pull();
@@ -340,7 +362,7 @@ export function syncNow() {
       const k = friendly(e);
       SYNC.state = k || "error";
       SYNC.error = k === "offline" ? "" : k === "expired" ? "Your subscription has ended, so changes can't be sent to students." : e?.message || String(e);
-      SYNC.pending = (await call("dirty").catch(() => [])).length;
+      SYNC.pending = (await call("dirty").catch(() => [])).filter(({ coll, doc }) => classShared(coll === "classes" ? doc.id : doc.classId)).length;
       return null;
     } finally {
       running = null;
@@ -390,4 +412,47 @@ export async function deleteRemoteFiles(bucket, paths) {
   if (!paths.length) return;
   const { error } = await sb.storage.from(bucket).remove(paths);
   if (error) throw error;
+}
+
+async function classStoragePaths(bucket, classId) {
+  const paths = [];
+  const folders = [classId];
+  for (let index = 0; index < folders.length; index++) {
+    const prefix = folders[index];
+    for (let offset = 0; ; offset += 100) {
+      const { data, error } = await sb.storage.from(bucket).list(prefix, { limit: 100, offset, sortBy: { column: "name", order: "asc" } });
+      if (error) throw error;
+      for (const entry of data) {
+        const path = `${prefix}/${entry.name}`;
+        if (entry.id) paths.push(path);
+        else folders.push(path);
+      }
+      if (data.length < 100) break;
+    }
+  }
+  return paths;
+}
+
+export async function deleteSharedClass(cls) {
+  if (!cls.deleting || !cls.archived) throw new Error("Confirm deletion of the archived class first.");
+  if (!classShared(cls.id) && (cls.cloudShared === false || kv("sharedClassesOwner") === kv("account")?.userId)) return;
+  // A pending deletion is excluded from new pushes. Let a push already in progress finish first.
+  await running;
+  if (!navigator.onLine) throw new Error("Connect to the internet to delete this class from the student website.");
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session || session.user.id !== kv("account")?.userId) throw new Error("Sign in again to remove the online copy of this class.");
+  const { data: remote, error } = await sb.from("classes").select("id,archived").eq("id", cls.id).eq("teacher_id", session.user.id).maybeSingle();
+  if (error) throw error;
+  if (!remote) return;
+  if (!remote.archived && accountActive()) {
+    const result = await sb.from("classes").update({ archived: true }).eq("id", cls.id).eq("teacher_id", session.user.id);
+    if (result.error) throw result.error;
+  }
+  for (const bucket of ["materials", "work"]) {
+    const paths = await classStoragePaths(bucket, cls.id);
+    for (let offset = 0; offset < paths.length; offset += 100) await deleteRemoteFiles(bucket, paths.slice(offset, offset + 100));
+  }
+  const deleted = await sb.from("classes").delete().eq("id", cls.id).eq("teacher_id", session.user.id).select("id").maybeSingle();
+  if (deleted.error) throw deleted.error;
+  if (!deleted.data) throw new Error("The online class could not be deleted. Try again while you are signed in.");
 }

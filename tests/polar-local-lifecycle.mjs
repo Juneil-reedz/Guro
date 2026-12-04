@@ -34,7 +34,7 @@ async function signedInAccount(role) {
 }
 async function deliver(teacherId, at, subscriptions) {
   const body = Buffer.from(JSON.stringify({ type: "customer.state_changed", timestamp: new Date(at).toISOString(),
-    data: { external_id: teacherId, id: `fixture-customer-${id}`, active_subscriptions: subscriptions } }));
+    data: { external_id: teacherId, id: `fixture-customer-${teacherId}`, active_subscriptions: subscriptions } }));
   const eventId = randomUUID();
   const timestamp = String(Math.floor(Date.now() / 1000));
   const signature = createHmac("sha256", secret).update(`${eventId}.${timestamp}.`).update(body).digest("base64");
@@ -48,9 +48,7 @@ async function deliver(teacherId, at, subscriptions) {
 try {
   const teacher = await signedInAccount("teacher");
   result(await teacher.client.rpc("ensure_teacher", { p_name: "Pandu Test Teacher", p_school: "Sandbox" }));
-  result(await admin.from("teachers").update({ trial_ends: new Date(0).toISOString() }).eq("id", teacher.id));
   const active = async () => result(await teacher.client.rpc("teacher_active", { t: teacher.id }));
-  assert.equal(await active(), false);
   const { session } = result(await teacher.client.auth.getSession());
   const actualFetch = globalThis.fetch;
   globalThis.fetch = (input, init) => {
@@ -70,14 +68,19 @@ try {
   try {
     let checkoutStatus;
     let checkoutResult;
-    await checkout({ method: "POST", headers: { authorization: `Bearer ${session.access_token}` } },
-      { setHeader() {}, status(code) { checkoutStatus = code; return this; }, json(body) { checkoutResult = body; } });
+    const request = { method: "POST", headers: { authorization: `Bearer ${session.access_token}` } };
+    const response = { setHeader() {}, status(code) { checkoutStatus = code; return this; }, json(body) { checkoutResult = body; } };
+    await checkout(request, response);
+    assert.equal(checkoutStatus, 409);
+    await checkout({ ...request, query: { action: "upgrade" } }, response);
     assert.equal(checkoutStatus, 200, JSON.stringify(checkoutResult));
     assert.equal(checkoutResult.url, "https://sandbox.polar.sh/checkout/local-fixture");
     console.log("PASS: checkout started for the signed-in teacher and used the sandbox return path");
   } finally {
     globalThis.fetch = actualFetch;
   }
+  result(await admin.from("teachers").update({ plan: "free" }).eq("id", teacher.id));
+  assert.equal(await active(), false);
   const time = Date.now();
   const subscription = { product_id: product, status: "active", current_period_end: new Date(time + 86400_000).toISOString() };
   await deliver(teacher.id, time, [subscription]);
@@ -97,16 +100,59 @@ try {
   assert.equal(result(await student.client.from("classes").select("id").eq("id", classId).single()).id, classId);
   console.log("PASS: teacher published a class and the approved student could read it");
 
-  await deliver(teacher.id, time + 1, [{ ...subscription, cancel_at_period_end: true }]);
+  const otherTeacher = await signedInAccount("teacher-two");
+  result(await otherTeacher.client.rpc("ensure_teacher", { p_name: "Second Test Teacher", p_school: "Sandbox" }));
+  result(await admin.from("teachers").update({ trial_ends: new Date(0).toISOString() }).eq("id", otherTeacher.id));
+  await deliver(otherTeacher.id, time, [subscription]);
+  const otherClass = randomUUID();
+  const otherRoster = randomUUID();
+  const otherCode = `${joinCode}B`;
+  result(await otherTeacher.client.from("classes").insert({ id: otherClass, title: "Second Teacher Class", join_code: otherCode }));
+  result(await otherTeacher.client.from("roster").insert({ id: otherRoster, class_id: otherClass, student_no: "001", name: "Test Student" }));
+  result(await student.client.rpc("join_class", { p_code: otherCode, p_student_no: "001" }));
+  result(await otherTeacher.client.from("roster").update({ approved: true }).eq("id", otherRoster));
+
+  const renewed = { ...subscription, current_period_end: new Date(time + 31 * 86400_000).toISOString() };
+  const paidUntil = async () => result(await teacher.client.from("teachers").select("polar_paid_until").eq("id", teacher.id).single()).polar_paid_until;
+  await deliver(teacher.id, time + 1, [renewed]);
+  assert.equal(Date.parse(await paidUntil()), Date.parse(renewed.current_period_end));
   assert.equal(await active(), true);
-  await deliver(teacher.id, time + 2, []);
+  assert.equal(result(await student.client.from("classes").select("id").eq("id", classId).single()).id, classId);
+  console.log("PASS: renewal advanced the paid-through date without interrupting class access");
+
+  await deliver(teacher.id, time + 2, [{ ...renewed, cancel_at_period_end: true }]);
+  assert.equal(await active(), true);
+  await deliver(teacher.id, time + 3, []);
   await deliver(teacher.id, time, [subscription]);
   assert.equal(await active(), false);
   const expiredPublish = await teacher.client.from("classes").insert({
     id: randomUUID(), title: "Expired teacher test", join_code: `${joinCode}X`,
   });
   assert.equal(expiredPublish.error?.code, "42501");
+  assert.deepEqual(result(await student.client.from("classes").select("id").eq("id", classId)), []);
+  assert.equal(result(await student.client.from("classes").select("id").eq("id", otherClass).single()).id, otherClass);
+  console.log("PASS: one expired teacher hid only their own class from the shared student");
   console.log("PASS: access retained until the paid period ended, and a stale event could not restore it");
+  const resumed = { ...renewed, current_period_end: new Date(time + 61 * 86400_000).toISOString() };
+  await deliver(teacher.id, time + 4, [resumed]);
+  assert.equal(Date.parse(await paidUntil()), Date.parse(resumed.current_period_end));
+  assert.equal(await active(), true);
+  assert.equal(result(await student.client.from("classes").select("id").eq("id", classId).single()).id, classId);
+  console.log("PASS: a new paid event restored Pro and the previously published class");
+
+  const materialPath = `${classId}/test-material.txt`;
+  const materials = teacher.client.storage.from("materials");
+  result(await materials.upload(materialPath, "Synthetic class material", { contentType: "text/plain" }));
+  result(await teacher.client.from("classes").update({ archived: true }).eq("id", classId));
+  assert.deepEqual(result(await student.client.from("classes").select("id").eq("id", classId)), []);
+  assert.ok(result(await materials.list(classId)).some((entry) => entry.name === "test-material.txt"));
+  result(await materials.remove([materialPath]));
+  assert.deepEqual(result(await materials.list(classId)), []);
+  const deleted = result(await teacher.client.from("classes").delete().eq("id", classId).eq("teacher_id", teacher.id).select("id").single());
+  assert.equal(deleted.id, classId);
+  assert.deepEqual(result(await admin.from("roster").select("id").eq("class_id", classId)), []);
+  assert.equal(result(await student.client.from("classes").select("id").eq("id", otherClass).single()).id, otherClass);
+  console.log("PASS: archive hid the class, and permanent online deletion removed its roster without affecting the other teacher");
 } finally {
   for (const user of users.reverse()) result(await admin.auth.admin.deleteUser(user));
 }

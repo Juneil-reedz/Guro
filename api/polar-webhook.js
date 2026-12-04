@@ -70,7 +70,7 @@ export default async function handler(req, res) {
   const { error } = await sb.from("teachers").update({
     polar_customer_id: event.data.id, polar_paid_until: paidThrough(event.data.active_subscriptions, product),
     polar_state_at: observed,
-  }).eq("id", user).neq("plan", "free").or(`polar_state_at.is.null,polar_state_at.lt.${observed}`);
+  }).eq("id", user).or(`polar_state_at.is.null,polar_state_at.lt.${observed}`);
   if (error) {
     console.error("Polar customer state:", error.message);
     return res.status(500).end();

@@ -11,8 +11,9 @@ export default async function handler(req, res) {
   const { POLAR_ACCESS_TOKEN: token, POLAR_TEACHER_PRODUCT_ID: product, SUPABASE_SERVICE_ROLE_KEY: key } = process.env;
   if (!token || !product || !key) return res.status(503).json({ error: "Online billing is not configured yet." });
   const bearer = req.headers.authorization?.match(/^Bearer (\S+)$/i)?.[1];
-  if (!bearer) return res.status(401).json({ error: "Sign in to Pandu first." });
+  if (!bearer) return res.status(401).json({ error: "Sign in to E-Pandu first." });
   const sandbox = process.env.POLAR_ENV === "sandbox";
+  const upgrade = req.query?.action === "upgrade";
   const database = process.env.POLAR_SUPABASE_URL || LIVE_SUPABASE_URL;
   const site = sandbox ? process.env.VITE_PANDU_SITE : STUDENT_SITE;
   if (sandbox && (!process.env.POLAR_SUPABASE_URL || !site ||
@@ -24,11 +25,11 @@ export default async function handler(req, res) {
   const sb = createClient(database, key, { auth: { persistSession: false, autoRefreshToken: false } });
   try {
     const { data: { user }, error: authError } = await sb.auth.getUser(bearer);
-    if (authError || !user) return res.status(401).json({ error: "Sign in to Pandu again." });
+    if (authError || !user) return res.status(401).json({ error: "Sign in to E-Pandu again." });
     const { data: teacher, error } = await sb.from("teachers")
       .select("id,plan,trial_ends,paid_until").eq("id", user.id).maybeSingle();
     if (error) throw error;
-    if (!teacher || teacher.plan === "free") return res.status(403).json({ error: "This account does not need a paid teacher plan." });
+    if (!teacher) return res.status(403).json({ error: "Set up your E-Pandu account before subscribing." });
 
     const headers = { Authorization: "Bearer " + token, "Content-Type": "application/json" };
     const state = await fetch(api + "/v1/customers/external/" + encodeURIComponent(user.id) + "/state", { headers });
@@ -37,7 +38,7 @@ export default async function handler(req, res) {
     const subscribed = customer?.active_subscriptions?.some((s) => s.product_id === product);
     const manage = req.query?.action === "manage" || subscribed;
     if (manage && !customer) return res.status(404).json({ error: "No Polar billing account was found." });
-    if (!manage && Date.parse(teacher.trial_ends) > Date.now()) {
+    if (!manage && !upgrade && teacher.plan !== "free" && Date.parse(teacher.trial_ends) > Date.now()) {
       return res.status(409).json({ error: "Your free trial is active. You can subscribe when it ends." });
     }
     if (!manage && Date.parse(teacher.paid_until) > Date.now()) {
