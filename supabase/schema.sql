@@ -30,8 +30,9 @@ create table if not exists public.teachers (
   email text not null default '',
   name text not null default '',
   school text not null default '',
-  plan text not null default 'trial' check (plan in ('trial', 'paid', 'free')),
-  trial_ends timestamptz not null default (now() + interval '30 days'),
+  plan text not null default 'free' check (plan in ('trial', 'paid', 'free')),
+  trial_started_at timestamptz,
+  trial_ends timestamptz,
   paid_until timestamptz,
   note text not null default '',
   created_at timestamptz not null default now(),
@@ -41,16 +42,25 @@ create table if not exists public.teachers (
 alter table public.teachers add column if not exists polar_customer_id text;
 alter table public.teachers add column if not exists polar_paid_until timestamptz;
 alter table public.teachers add column if not exists polar_state_at timestamptz;
+alter table public.teachers add column if not exists trial_started_at timestamptz;
+alter table public.teachers add column if not exists polar_trial_cancels boolean not null default false;
+alter table public.teachers add column if not exists trial_reminder_sent_at timestamptz;
+alter table public.teachers alter column plan set default 'free';
+alter table public.teachers alter column trial_ends drop default;
+alter table public.teachers alter column trial_ends drop not null;
+-- Dates created by earlier versions were automatic. Leave paid entitlements intact.
+update public.teachers set plan = case when plan = 'trial' then 'free' else plan end, trial_ends = null
+where trial_started_at is null and (plan = 'trial' or trial_ends is not null);
 
 create or replace function public.teacher_active(t uuid) returns boolean
 language sql stable security definer set search_path = public as $$
   select exists (
     select 1 from public.teachers x where x.id = t
-      and ((x.plan <> 'free' and x.trial_ends > now()) or greatest(x.paid_until, x.polar_paid_until) > now())
+      and ((x.plan <> 'free' and x.trial_started_at is not null and x.trial_ends > now()) or greatest(x.paid_until, x.polar_paid_until) > now())
   );
 $$;
 
--- Called by the teacher app after signing in: creates the account (with the trial) or updates the name and school.
+-- Signing in creates a Basic account or updates the teacher's name and school.
 create or replace function public.ensure_teacher(p_name text, p_school text) returns public.teachers
 language plpgsql security definer set search_path = public as $$
 declare r public.teachers;
@@ -65,6 +75,26 @@ begin
   returning * into r;
   return r;
 end $$;
+
+create or replace function public.apply_polar_teacher_state(
+  p_teacher uuid, p_customer text, p_observed timestamptz, p_paid_until timestamptz,
+  p_trial_start timestamptz, p_trial_end timestamptz, p_trial_cancels boolean
+) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  update public.teachers set
+    polar_customer_id = case when p_paid_until is not null or p_trial_end is not null then p_customer else polar_customer_id end,
+    polar_state_at = p_observed,
+    polar_paid_until = p_paid_until,
+    trial_started_at = coalesce(trial_started_at, p_trial_start),
+    trial_ends = p_trial_end,
+    polar_trial_cancels = coalesce(p_trial_cancels, false),
+    plan = case when p_trial_end is not null and plan = 'free' then 'trial'
+      when p_trial_end is null and plan = 'trial' then 'free' else plan end
+  where id = p_teacher and (polar_state_at is null or polar_state_at < p_observed);
+end $$;
+revoke execute on function public.apply_polar_teacher_state(uuid, text, timestamptz, timestamptz, timestamptz, timestamptz, boolean) from public, anon, authenticated;
+grant execute on function public.apply_polar_teacher_state(uuid, text, timestamptz, timestamptz, timestamptz, timestamptz, boolean) to service_role;
 
 -- ---------- classes and rosters ----------
 create table if not exists public.classes (

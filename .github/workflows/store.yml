@@ -1,0 +1,51 @@
+name: E-Pandu Store package
+
+on:
+  workflow_dispatch:
+    inputs:
+      require_identity:
+        description: Require the registered Partner Center package identity
+        type: boolean
+        default: false
+  push:
+    branches: [codex/pandu-build]
+    paths: [".github/workflows/store.yml", "scripts/package-store.ps1", "src/**", "src-tauri/**", "index.html", "package*.json"]
+
+permissions:
+  contents: read
+
+jobs:
+  msix:
+    runs-on: windows-latest
+    env:
+      VITE_EPANDU_STORE: "1"
+      VITE_EPANDU_STORE_ID: ${{ vars.EPANDU_STORE_PRODUCT_ID }}
+      VITE_WEB3FORMS_KEY: ${{ secrets.WEB3FORMS_KEY }}
+      EPANDU_STORE_PACKAGE_NAME: ${{ vars.EPANDU_STORE_PACKAGE_NAME }}
+      EPANDU_STORE_PUBLISHER: ${{ vars.EPANDU_STORE_PUBLISHER }}
+      EPANDU_STORE_PUBLISHER_DISPLAY_NAME: ${{ vars.EPANDU_STORE_PUBLISHER_DISPLAY_NAME }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - name: Test billing and reminders
+        run: node --test tests/polar-webhook.test.mjs tests/trial-reminders.test.mjs
+      - name: Build the Store executable
+        run: npm run tauri build -- --no-bundle
+      - name: Package MSIX
+        shell: pwsh
+        env:
+          REQUIRE_STORE_IDENTITY: ${{ inputs.require_identity }}
+        run: ./scripts/package-store.ps1 -RequireStoreIdentity:($env:REQUIRE_STORE_IDENTITY -eq 'true')
+      - uses: actions/upload-artifact@v4
+        with:
+          name: epandu-store-msix
+          path: dist-store/*.msix
+          if-no-files-found: error

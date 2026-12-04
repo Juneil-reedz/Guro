@@ -3,7 +3,7 @@
 import { esc, icon, hm, mins, days1, dayName, fmtDate, fmtTime, ago, bytes, todayISO, DAYS } from "./ui.js";
 import { all, byId, ofClass, kv } from "./db.js";
 import { compPct, termPct, transmute, passing, missingCount, attendanceOf, atRisk, finalPct, TERMS, DEFAULT_TRANS, PERIOD_SETS, termsOf, lastTerm, periodWeights } from "./grades.js";
-import { accountActive, daysLeft, SYNC, classShared } from "./cloud.js";
+import { accountActive, canStartTrial, trialActive, daysLeft, SYNC, classShared } from "./cloud.js";
 import { STUDENT_SITE, PRICE_MONTHLY } from "./shared/config.js";
 
 export const MARK = `<svg viewBox="0 0 32 32" fill="none" stroke="#1e3d36" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8c4-2 8-2 12 1 4-3 8-3 12-1v17c-4-2-8-2-12 1-4-3-8-3-12-1z"/><path d="M16 9v17"/></svg>`;
@@ -396,7 +396,8 @@ export function account(info) {
     <div class="setrow"><span>Password</span><button class="btn sm" data-act="tpwform">Change password</button></div></div>
    <div class="card ${active ? "" : "tint"}"><div class="row between"><h2>Subscription</h2><span class="tag ${active ? (acc.plan === "trial" ? "warn" : "ok") : "bad"}">${planText}</span></div>
     <div class="g2"><div><h3>Basic · ₱0</h3><p>Gradebooks, attendance, lessons, schedules, reports, and backups stay on this computer.</p></div><div><h3>Subscription · ₱${PRICE_MONTHLY}/month</h3><p>Share selected classes, publish grades and materials, receive assignments, and message students.</p></div></div>
-    <div class="row" style="margin-top:12px">${!subscribed ? '<button class="btn pri" data-act="subscribe">Subscribe with Polar</button>' : ""}${acc.polarCustomer ? '<button class="btn" data-act="manage-billing">Manage Polar subscription</button>' : ""}<button class="btn" data-act="check-subscription">Check subscription</button></div>
+    ${trialActive(acc) ? `<p>${acc.trialCancels ? `Your trial ends on ${fmtDate(acc.trialEnds)} without a charge.` : `Your saved card will be charged ₱${PRICE_MONTHLY} on ${fmtDate(acc.trialEnds)}, then monthly unless you cancel.`}</p>` : ""}
+    <div class="row" style="margin-top:12px">${!subscribed && !trialActive(acc) ? `<button class="btn pri" data-act="subscribe">${canStartTrial(acc) ? "Subscribe · Start free trial" : "Subscribe with Polar"}</button>` : ""}${acc.polarCustomer ? '<button class="btn" data-act="manage-billing">Manage Polar subscription</button>' : ""}<button class="btn" data-act="check-subscription">Check subscription</button></div>
     <p class="small mute">Return to E-Pandu after paying. Student features unlock when Polar confirms payment.</p>
     <details style="margin-top:14px"><summary>Pay through GCash or bank transfer</summary><p class="small mute">Ask for the account details, then send your payment reference for review.</p>
     <div class="form" style="margin-top:14px"><label>Months<select id="pay_m">${[1, 3, 6, 12].map((m) => `<option value="${m}">${m} month${m > 1 ? "s" : ""} · ₱${(m * PRICE_MONTHLY).toLocaleString()}</option>`).join("")}</select></label><label>Payment reference no.<input id="pay_ref" placeholder="e.g. 1009 876 543210"></label></div>
@@ -408,7 +409,7 @@ export function account(info) {
    <div class="card"><h2>Backups</h2><p>A copy of your records is saved on this computer every day (the newest 30 are kept).</p><div class="list" style="margin-top:12px" id="backuplist">${(info.backups || []).slice(0, 6).map((b) => `<div class="row between" style="padding:10px 0"><span class="small">${esc(b.name)} <span class="mute">${bytes(b.size)}</span></span><button class="btn sm" data-act="restore" data-name="${esc(b.name)}">Restore</button></div>`).join("") || '<p class="mute small">No backups yet.</p>'}</div><div class="row" style="margin-top:12px"><button class="btn sm pri" data-act="backup">Back up now</button><button class="btn sm" data-act="openfolder" data-which="backups">${icon("folder")} Open folder</button></div></div>
    <div class="card"><h2>About E-Pandu</h2><p>Version ${esc(info.version || "")}. Your class records stay on this computer and work without internet. Only what you share reaches the student app.</p>
     <div class="kv" style="display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px 18px;margin-top:14px"><span class="mute">Developer</span><b>Fatima Reedzqha Asaad</b><span class="mute">Data folder</span><b style="overflow-wrap:anywhere;font-weight:500" class="small">${esc(info.dataFolder || "")}</b></div>
-    <div class="row" style="margin-top:16px"><button class="btn sm" data-act="checkupdate">Check for updates</button><button class="btn sm chalk" data-act="feedback">Send feedback</button></div></div>
+    <div class="row" style="margin-top:16px"><button class="btn sm" data-act="checkupdate">Check for updates</button><button class="btn sm chalk" data-act="feedback">Send feedback</button><button class="btn sm" data-act="privacy">Privacy policy</button></div></div>
   </div></div>`;
 }
 

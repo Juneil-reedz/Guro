@@ -33,6 +33,17 @@ export function paidThrough(subscriptions, product) {
   return dates.length ? new Date(Math.max(...dates)).toISOString() : null;
 }
 
+export function polarTrial(subscriptions, product, observed) {
+  const trial = subscriptions.filter((s) => s.product_id === product && s.status === "trialing" && Date.parse(s.trial_end) > Date.parse(observed))
+    .sort((a, b) => Date.parse(b.trial_end) - Date.parse(a.trial_end))[0];
+  if (!trial) return null;
+  const start = Date.parse(trial.trial_start || trial.current_period_start);
+  const end = Math.min(Date.parse(trial.trial_end), Date.parse(trial.ends_at) || Infinity);
+  if (end <= Date.parse(observed)) return null;
+  return { start: Number.isFinite(start) ? new Date(start).toISOString() : observed,
+    end: new Date(end).toISOString(), cancels: trial.cancel_at_period_end === true || Boolean(trial.ends_at) };
+}
+
 export default async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).end();
   const { POLAR_WEBHOOK_SECRET: secret, POLAR_TEACHER_PRODUCT_ID: product, SUPABASE_SERVICE_ROLE_KEY: key,
@@ -66,11 +77,13 @@ export default async function handler(req, res) {
   const timestamp = Date.parse(event.timestamp);
   if (!Number.isFinite(timestamp) || !Array.isArray(event.data.active_subscriptions)) return res.status(400).end();
   const observed = new Date(timestamp).toISOString();
+  const trial = polarTrial(event.data.active_subscriptions, product, observed);
   const sb = createClient(database, key, { auth: { persistSession: false, autoRefreshToken: false } });
-  const { error } = await sb.from("teachers").update({
-    polar_customer_id: event.data.id, polar_paid_until: paidThrough(event.data.active_subscriptions, product),
-    polar_state_at: observed,
-  }).eq("id", user).or(`polar_state_at.is.null,polar_state_at.lt.${observed}`);
+  const { error } = await sb.rpc("apply_polar_teacher_state", {
+    p_teacher: user, p_customer: event.data.id, p_observed: observed,
+    p_paid_until: paidThrough(event.data.active_subscriptions, product),
+    p_trial_start: trial?.start ?? null, p_trial_end: trial?.end ?? null, p_trial_cancels: trial?.cancels ?? false,
+  });
   if (error) {
     console.error("Polar customer state:", error.message);
     return res.status(500).end();

@@ -5,6 +5,7 @@
   "buildCommand": "npm run web:build",
   "outputDirectory": "dist-web",
   "cleanUrls": true,
+  "crons": [{ "path": "/api/trial-reminders", "schedule": "0 * * * *" }],
   "headers": [
     {
       "source": "/version.json",

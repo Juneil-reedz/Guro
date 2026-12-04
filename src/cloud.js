@@ -24,11 +24,13 @@ function friendly(e) {
 export function accountActive(acc = kv("account")) {
   if (!acc) return false;
   const now = Date.now();
-  return (acc.plan !== "free" && Date.parse(acc.trialEnds) > now) || Date.parse(acc.paidUntil) > now;
+  return trialActive(acc, now) || Date.parse(acc.paidUntil) > now;
 }
+export const trialActive = (acc, now = Date.now()) => Boolean(acc?.plan !== "free" && acc?.trialStartedAt && Date.parse(acc.trialEnds) > now);
+export const canStartTrial = (acc) => Boolean(acc && !acc.trialStartedAt && !acc.paidUntil && !acc.polarCustomer && acc.plan !== "paid");
 export function daysLeft(acc = kv("account")) {
   if (!acc) return null;
-  const end = Math.max(acc.plan === "free" ? 0 : Date.parse(acc.trialEnds) || 0, Date.parse(acc.paidUntil) || 0);
+  const end = Math.max(acc.trialStartedAt && acc.plan !== "free" ? Date.parse(acc.trialEnds) || 0 : 0, Date.parse(acc.paidUntil) || 0);
   if (!end) return null;
   return Math.ceil((end - Date.now()) / 86400000);
 }
@@ -36,7 +38,7 @@ export function daysLeft(acc = kv("account")) {
 function toAccount(row, email) {
   const paidUntil = [row.paid_until, row.polar_paid_until].filter(Boolean).sort((a, b) => Date.parse(b) - Date.parse(a))[0] || null;
   const plan = Date.parse(row.polar_paid_until) > Date.now() ? "paid" : row.plan;
-  return { userId: row.id, email: row.email || email, name: row.name, school: row.school, plan, trialEnds: row.trial_ends, paidUntil, polarPaidUntil: row.polar_paid_until, polarCustomer: Boolean(row.polar_customer_id), checkedAt: new Date().toISOString() };
+  return { userId: row.id, email: row.email || email, name: row.name, school: row.school, plan, trialStartedAt: row.trial_started_at, trialEnds: row.trial_ends, trialCancels: row.polar_trial_cancels, paidUntil, polarPaidUntil: row.polar_paid_until, polarCustomer: Boolean(row.polar_customer_id), checkedAt: new Date().toISOString() };
 }
 
 export async function polarBilling(manage = false, upgrade = false) {

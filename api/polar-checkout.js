@@ -1,5 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
-import { PRICE_MONTHLY, STUDENT_SITE, LIVE_SUPABASE_URL } from "../src/shared/config.js";
+import { PRICE_MONTHLY, TRIAL_DAYS, STUDENT_SITE, LIVE_SUPABASE_URL } from "../src/shared/config.js";
 
 export default async function handler(req, res) {
   res.setHeader("Access-Control-Allow-Origin", "*");
@@ -27,7 +27,7 @@ export default async function handler(req, res) {
     const { data: { user }, error: authError } = await sb.auth.getUser(bearer);
     if (authError || !user) return res.status(401).json({ error: "Sign in to E-Pandu again." });
     const { data: teacher, error } = await sb.from("teachers")
-      .select("id,plan,trial_ends,paid_until").eq("id", user.id).maybeSingle();
+      .select("id,plan,trial_started_at,trial_ends,paid_until,polar_paid_until,polar_customer_id").eq("id", user.id).maybeSingle();
     if (error) throw error;
     if (!teacher) return res.status(403).json({ error: "Set up your E-Pandu account before subscribing." });
 
@@ -37,8 +37,10 @@ export default async function handler(req, res) {
     const customer = state.ok ? await state.json() : null;
     const subscribed = customer?.active_subscriptions?.some((s) => s.product_id === product);
     const manage = req.query?.action === "manage" || subscribed;
+    const trial = !manage && teacher.plan !== "paid" && !teacher.trial_started_at && !teacher.paid_until && !teacher.polar_paid_until && !teacher.polar_customer_id;
     if (manage && !customer) return res.status(404).json({ error: "No Polar billing account was found." });
-    if (!manage && !upgrade && teacher.plan !== "free" && Date.parse(teacher.trial_ends) > Date.now()) {
+    if (trial && !upgrade) return res.status(409).json({ error: "Choose Subscribe in E-Pandu to start your trial." });
+    if (!manage && !upgrade && teacher.plan !== "free" && teacher.trial_started_at && Date.parse(teacher.trial_ends) > Date.now()) {
       return res.status(409).json({ error: "Your free trial is active. You can subscribe when it ends." });
     }
     if (!manage && Date.parse(teacher.paid_until) > Date.now()) {
@@ -46,7 +48,8 @@ export default async function handler(req, res) {
     }
     const body = manage ? { external_customer_id: user.id, return_url: site } : {
       products: [product], external_customer_id: user.id, customer_email: user.email,
-      currency: "php", allow_trial: false, allow_discount_codes: false,
+      currency: "php", allow_trial: trial, allow_discount_codes: false,
+      ...(trial ? { trial_interval: "day", trial_interval_count: TRIAL_DAYS } : {}),
       success_url: new URL("/api/polar-return", site).href,
     };
     const response = await fetch(api + (manage ? "/v1/customer-sessions/" : "/v1/checkouts/"), {
@@ -54,9 +57,12 @@ export default async function handler(req, res) {
     });
     if (!response.ok) throw new Error("Polar could not start billing");
     const session = await response.json();
-    if (!manage && (session.currency?.toLowerCase() !== "php" || session.amount !== PRICE_MONTHLY * 100 ||
+    if (!manage && (session.currency?.toLowerCase() !== "php" || session.amount !== PRICE_MONTHLY * 100 || session.tax_behavior !== "inclusive" ||
         session.product?.recurring_interval !== "month" || session.product?.recurring_interval_count !== 1)) {
-      return res.status(503).json({ error: "The Polar product must be configured at ₱299 per month." });
+      return res.status(503).json({ error: "The Polar product must be configured at ₱299 per month, tax included." });
+    }
+    if (trial && (session.active_trial_interval !== "day" || session.active_trial_interval_count !== TRIAL_DAYS || session.is_payment_setup_required !== true)) {
+      return res.status(503).json({ error: "Polar couldn't confirm the 30-day trial and card setup. No checkout was opened." });
     }
     return res.status(200).json({ url: manage ? session.customer_portal_url : session.url });
   } catch (error) {

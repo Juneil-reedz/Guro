@@ -5,11 +5,14 @@ import "@fontsource/lexend/700.css";
 import "./styles.css";
 import { $, esc, icon, notify, fail, busy, flag, loading, openM, closeM, confirmBox, uid, val, sleep, todayISO, fmtDate, errText, hm } from "./ui.js";
 import { call, load, save, saveMany, remove, all, byId, ofClass, kv, kvSet, isDesktop, openPath, openUrl, D } from "./db.js";
-import { sb, SYNC, syncNow, signIn, signUp, signOut, resetPassword, resendConfirmation, disconnectStudent, approveStudents, changePassword, accountActive, daysLeft, updateProfile, sendFeedback, fileUrl, downloadTo, polarBilling, classShared, deleteSharedClass } from "./cloud.js";
+import { sb, SYNC, syncNow, signIn, signUp, signOut, resetPassword, resendConfirmation, disconnectStudent, approveStudents, changePassword, accountActive, trialActive, canStartTrial, daysLeft, updateProfile, sendFeedback, fileUrl, downloadTo, polarBilling, classShared, deleteSharedClass } from "./cloud.js";
 import { defaultComps, DEFAULT_TRANS, TERMS, PERIOD_SETS, termsOf, lastTerm, periodWeights, termPct, transmute, compPct, finalPct, attendanceOf, atRisk, passing, snapshot } from "./grades.js";
 import * as V from "./views.js";
 import { S, MARK, classes, students, scoresOf, attOf } from "./views.js";
 import { STUDENT_SITE, FEEDBACK_EMAIL, PRICE_MONTHLY, MAX_FILE_MB } from "./shared/config.js";
+
+const STORE_BUILD = import.meta.env.VITE_EPANDU_STORE === "1";
+const STORE_PRODUCT = import.meta.env.VITE_EPANDU_STORE_ID;
 
 let INFO = {};
 const dust = (() => { let s = 11; const r = () => (s = (s * 16807) % 2147483647) / 2147483647; let d = ""; for (let i = 0; i < 70; i++) d += `<circle cx='${(r() * 140).toFixed(1)}' cy='${(r() * 140).toFixed(1)}' r='${(r() * 1.1 + 0.3).toFixed(2)}' fill='%23fff' opacity='${(r() * 0.12 + 0.03).toFixed(2)}'/>`; return `url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='140' height='140'>${d}</svg>")`; })();
@@ -48,7 +51,7 @@ function banner() {
   const left = daysLeft(acc);
   const renewalDays = Math.ceil((Date.parse(acc.polarPaidUntil) - Date.now()) / 86400000);
   if (renewalDays > 0 && renewalDays <= 7) return `<div class="banner"><div><b>Payment due in ${renewalDays} day${renewalDays === 1 ? "" : "s"}</b><div class="small">Keep your payment method current to keep shared classes online.</div></div><a class="btn sm" href="#account">Manage payment</a></div>`;
-  if (acc.plan === "trial" && left <= 7) return `<div class="banner"><div><b>${left} day${left === 1 ? "" : "s"} left in your free trial</b><div class="small">Checkout opens when your trial ends.</div></div><a class="btn sm" href="#account">See how to subscribe</a></div>`;
+  if (trialActive(acc) && !(Date.parse(acc.paidUntil) > Date.now()) && left <= 7) return `<div class="banner"><div><b>${left} day${left === 1 ? "" : "s"} left in your free trial</b><div class="small">${acc.trialCancels ? "Your trial is set to end without a charge. Basic stays available." : `Polar will charge ₱${PRICE_MONTHLY} to your saved card on ${fmtDate(acc.trialEnds)}. Cancel before then to avoid the charge. If payment fails, Basic stays available and student access pauses.`}</div></div><a class="btn sm" href="#account">Manage subscription</a></div>`;
   return "";
 }
 
@@ -59,7 +62,7 @@ function paintTop() {
   b.querySelector("span").textContent = !accountActive(acc) ? "Student sync" : st === "syncing" ? "Syncing…" : st === "offline" ? `Offline${SYNC.pending ? ` · ${SYNC.pending} waiting` : ""}` : st === "signedout" ? "Sign in to sync" : st === "expired" ? "Sync paused" : st === "error" ? "Sync problem" : SYNC.last ? `Synced ${new Date(SYNC.last).toLocaleTimeString("en-PH", { hour: "numeric", minute: "2-digit" })}` : "Not synced yet";
   const t = $("trialtag");
   const left = daysLeft(acc);
-  t.hidden = accountActive(acc) && !(acc.plan === "trial" && left !== null && !acc.paidUntil);
+  t.hidden = accountActive(acc) && !(trialActive(acc) && left !== null && !acc.paidUntil);
   if (!t.hidden) t.textContent = accountActive(acc) ? `Free trial · ${left} day${left === 1 ? "" : "s"} left` : "Basic";
   $("av").innerHTML = V.myFace();
   $("gsearchbox").innerHTML ||= `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="gs" placeholder="Search a student in any class" autocomplete="off"><div class="esres" id="gsres" hidden></div>`;
@@ -94,7 +97,8 @@ new MutationObserver(() => paintCrowns($("sheet"))).observe($("sheet"), { childL
 
 function requireSubscription() {
   if (accountActive()) return true;
-  openM(`<h2>Unlock student features</h2><p>Share classes, publish grades and materials, accept assignments, and message students for ₱${PRICE_MONTHLY}/month.</p><div class="row"><button class="btn pri" data-act="subscribe">Subscribe with Polar</button><button class="btn" data-act="close">Keep using Basic</button></div>`, true);
+  const trial = canStartTrial(kv("account"));
+  openM(`<h2>Unlock student features</h2><p>Share classes, publish grades and materials, accept assignments, and message students. ${trial ? `Set up a card in Polar to start your 30-day trial. The card is charged ₱${PRICE_MONTHLY}/month after the trial unless you cancel before it ends.` : `The subscription is ₱${PRICE_MONTHLY}/month.`}</p><div class="row"><button class="btn pri" data-act="subscribe">${trial ? "Subscribe · Start free trial" : "Subscribe with Polar"}</button><button class="btn" data-act="close">Keep using Basic</button></div>`, true);
   return false;
 }
 
@@ -104,7 +108,7 @@ function promptShareClass(cls) {
 
 function showPaidWelcome() {
   const acc = kv("account");
-  if (!(Date.parse(acc?.polarPaidUntil) > Date.now()) || kv("paidTourSeen") === acc.userId || $("modal").classList.contains("open")) return;
+  if (!(Date.parse(acc?.polarPaidUntil) > Date.now() || trialActive(acc)) || kv("paidTourSeen") === acc.userId || $("modal").classList.contains("open")) return;
   openM(`<h2>Welcome to E-Pandu</h2><p>Your student features are unlocked.</p><ol><li>Open a class and choose <b>Share with students</b>.</li><li>Copy the class invitation and approve your students.</li><li>Publish grades and materials, receive assignments, and message your class.</li></ol><button class="btn pri" data-act="paid-tour-done">Done</button>`, true);
 }
 
@@ -171,8 +175,8 @@ document.addEventListener("click", async (e) => {
 async function action(act, t, d, e) {
   const c = cur();
   switch (act) {
-    case "subscribe":
-    case "manage-billing": return busy(t, "Opening Polar", async () => openUrl(await polarBilling(act === "manage-billing", act === "subscribe")));
+    case "subscribe": return busy(t, "Opening Polar", async () => openUrl(await polarBilling(false, true)));
+    case "manage-billing": return busy(t, "Opening Polar", async () => openUrl(await polarBilling(true)));
     case "check-subscription": return busy(t, "Checking", async () => { await syncNow(); await render(true); if (SYNC.state === "signedout") return notify("info", "Sign in again to check your subscription"); if (SYNC.state === "offline" || SYNC.state === "error") return notify("err", "Couldn't verify your subscription", SYNC.error || "Connect to the internet and try again."); showPaidWelcome(); });
     case "shareclass": return promptShareClass(byId("classes", d.id));
     case "confirm-shareclass": {
@@ -568,6 +572,7 @@ async function action(act, t, d, e) {
     case "restore": return confirmBox(`Restore ${d.name}?`, "Your records go back to how they were in that backup. What you have now is saved as a new backup first.", "Restore", async () => { const r = await call("restore", { name: d.name }); await load(); await render(true); notify("ok", "Backup restored", `Your previous records were kept as ${r.savedAs}.`, 7000); }, true);
     case "openfolder": { const p = await call("folder", { which: d.which }); if (!(await openPath(p).catch(() => false))) notify("info", "Folder location", p, 7000); return; }
     case "checkupdate": return busy(t, "Checking", () => checkUpdate(false));
+    case "privacy": return openUrl(new URL("/privacy.html", STUDENT_SITE).href);
     case "update": return showUpdate();
     case "install": return installUpdate(t);
     case "feedback": return feedbackForm();
@@ -684,6 +689,12 @@ function feedbackForm() {
 /* ================= updates ================= */
 const UPD = { pending: null };
 async function checkUpdate(quiet) {
+  if (STORE_BUILD) {
+    if (quiet) return;
+    if (/^[A-Z0-9]{12}$/.test(STORE_PRODUCT || "")) return openUrl(`ms-windows-store://pdp/?ProductId=${STORE_PRODUCT}`);
+    notify("info", "Microsoft Store updates", "Open Microsoft Store and choose Library to check for updates.");
+    return;
+  }
   if (!isDesktop()) { if (!quiet) notify("info", "Updates work in the installed app"); return; }
   try {
     const { check } = await import("@tauri-apps/plugin-updater");
@@ -792,7 +803,7 @@ function showWelcome() {
   w.innerHTML = `<section class="board"><div><div class="mark" style="margin-bottom:18px">${MARK}</div><div class="hi">E-Pandu</div><h1>Your teaching, in one place</h1><ul><li>Class records that compute grades your school's way</li><li>Attendance in seconds, schedule and tasks</li><li>Lessons, materials and a question bank</li><li>A student app for grades, announcements, work and chat</li><li>Works offline; syncs when you're online</li></ul></div><div class="tray"></div></section>
   <div class="side-form"><div class="tools"><button class="icb" data-act="theme" aria-label="Switch theme" id="themebtn2"></button></div>
    <form id="authform" novalidate><div class="seg" style="width:100%"><button type="button" data-mode="up" class="on" style="flex:1">Create account</button><button type="button" data-mode="in" style="flex:1">Sign in</button></div>
-    <div><h1 id="authtitle">Start your free month</h1><p class="mute" id="authsub" style="margin-top:8px">30 days free, then ₱${PRICE_MONTHLY} a month. You need internet just for this first step.</p></div>
+    <div><h1 id="authtitle">Create your Basic account</h1><p class="mute" id="authsub" style="margin-top:8px">Start in Basic. You can start a 30-day trial later by subscribing in Account.</p></div>
     <div id="upfields" class="form"><label>Your name<input id="u_name" placeholder="e.g. Prof. Maria Santos" autocomplete="name"></label><label>School<input id="u_school" placeholder="e.g. Mindanao State University"></label></div>
     <label>Email<input id="u_email" type="email" autocomplete="email" autocapitalize="off"></label>
     <label>Password<input id="u_pw" type="password" autocomplete="new-password" placeholder="At least 8 characters"></label>
@@ -808,8 +819,8 @@ function showWelcome() {
     mode = m;
     w.querySelectorAll("[data-mode]").forEach((b) => b.classList.toggle("on", b.dataset.mode === m));
     $("upfields").hidden = m === "in"; $("forgot").hidden = m === "up";
-    $("authtitle").textContent = m === "up" ? "Start your free month" : "Welcome back";
-    $("authsub").textContent = m === "up" ? `30 days free, then ₱${PRICE_MONTHLY} a month. You need internet just for this first step.` : "Sign in with your E-Pandu account.";
+    $("authtitle").textContent = m === "up" ? "Create your Basic account" : "Welcome back";
+    $("authsub").textContent = m === "up" ? `Start in Basic. You can start a 30-day trial later by subscribing in Account.` : "Sign in with your E-Pandu account.";
     $("ubtn").textContent = m === "up" ? "Create account" : "Sign in";
     $("u_pw").autocomplete = m === "up" ? "new-password" : "current-password";
   };
@@ -839,7 +850,7 @@ function showWelcome() {
         w.classList.add("hide");
         if (!location.hash) history.replaceState(null, "", "#today");
         await render();
-        notify("ok", mode === "up" ? `Welcome to E-Pandu, ${acc.name.split(" ")[0] || "teacher"}!` : "Welcome back!", acc.plan === "trial" ? `Your free trial runs until ${fmtDate(acc.trialEnds, { month: "long", day: "numeric" })}.` : "You're signed in.", 6000);
+        notify("ok", mode === "up" ? `Welcome to E-Pandu, ${acc.name.split(" ")[0] || "teacher"}!` : "Welcome back!", trialActive(acc) ? `Your free trial runs until ${fmtDate(acc.trialEnds, { month: "long", day: "numeric" })}.` : "You're signed in.", 6000);
         syncNow().then(() => render(true));
       } catch (x) {
         if (x.unconfirmed) { mailNote(email, true); return notify("err", "Confirm your email first", "Open the link we sent you, then sign in."); }
@@ -869,7 +880,7 @@ function remindTasks() {
     await sleep(350);
   } catch (e) { st.textContent = "E-Pandu couldn't open your records: " + errText(e); return; }
   $("splash").classList.add("hide");
-  if (import.meta.env.DEV && location.search.includes("devaccount") && !kv("account")) await kvSet("account", { userId: "dev", email: "teacher@example.com", name: "Prof. Sample Teacher", school: "Sample College", plan: location.search.includes("expired") ? "trial" : "trial", trialEnds: new Date(Date.now() + (location.search.includes("expired") ? -1 : 25) * 86400000).toISOString(), paidUntil: null });
+  if (import.meta.env.DEV && location.search.includes("devaccount") && !kv("account")) await kvSet("account", { userId: "dev", email: "teacher@example.com", name: "Prof. Sample Teacher", school: "Sample College", plan: "trial", trialStartedAt: new Date().toISOString(), trialEnds: new Date(Date.now() + (location.search.includes("expired") ? -1 : 25) * 86400000).toISOString(), paidUntil: null });
   if (!kv("account")) return showWelcome();
   if (!location.hash) history.replaceState(null, "", "#today");
   await render();

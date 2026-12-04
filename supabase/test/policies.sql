@@ -13,7 +13,16 @@ set role authenticated;
 
 -- Teacher A signs up and creates a class with two students.
 select pg_temp.as_user('00000000-0000-0000-0000-00000000000a', 'teacher@a.com');
-select plan, trial_ends > now() + interval '29 days' as trial_ok from public.ensure_teacher('Teacher A', 'School A');
+select plan from public.ensure_teacher('Teacher A', 'School A');
+do $$ begin
+  if public.teacher_active(auth.uid()) then raise exception 'FAIL: signup activated a trial'; end if;
+  begin perform public.apply_polar_teacher_state(auth.uid(), 'forged', now(), null, now(), now() + interval '30 days', false);
+    raise exception 'FAIL: teacher granted own trial';
+  exception when insufficient_privilege then null; end;
+end $$;
+reset role;
+select public.apply_polar_teacher_state('00000000-0000-0000-0000-00000000000a', 'polar-test', now(), null, now(), now() + interval '30 days', false);
+set role authenticated;
 insert into public.classes (id, code, title, join_code) values ('10000000-0000-0000-0000-000000000001', 'IT 213', 'DSA', '7KQ-24M');
 insert into public.roster (id, class_id, student_no, name) values
  ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001', '2026-001', 'Bea Bautista'),
@@ -120,6 +129,9 @@ select pg_temp.as_user('00000000-0000-0000-0000-00000000000a', 'teacher@a.com');
 insert into public.posts (id, class_id, title) values (gen_random_uuid(), '10000000-0000-0000-0000-000000000001', 'paid again');
 -- The same student in two teachers' classes: each teacher sees only their own class; the student sees both.
 select pg_temp.as_user('00000000-0000-0000-0000-00000000000b', 'teacher@b.com');
+reset role;
+select public.apply_polar_teacher_state('00000000-0000-0000-0000-00000000000b', 'polar-test-b', now(), now() + interval '1 month', null, null, false);
+set role authenticated;
 insert into public.classes (id, code, title, join_code) values ('10000000-0000-0000-0000-0000000000b1', 'GE 5', 'Purposive Communication', 'B5B-777');
 insert into public.roster (id, class_id, student_no, name) values ('20000000-0000-0000-0000-0000000000b1', '10000000-0000-0000-0000-0000000000b1', '2026-001', 'Bea Bautista');
 insert into public.grades (roster_id, class_id, term, data) values ('20000000-0000-0000-0000-0000000000b1', '10000000-0000-0000-0000-0000000000b1', 'Midterm', '{"grade":"3.00"}');

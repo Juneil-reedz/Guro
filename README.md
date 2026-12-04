@@ -7,17 +7,27 @@ Pandu has two parts:
 - **The teacher app** (Windows desktop): class records that compute grades the school's way, attendance, schedule and tasks, syllabus, materials and a question bank, reports, announcements, assignments and messages. It works offline; everything is stored on the teacher's computer and synced when online.
 - **The student website** (phone-friendly, on Vercel): students join each class with its code and their student number, read announcements, download materials, see **only their own** published grades and attendance, hand in work and chat with the teacher.
 
-Teachers get a 30-day free trial, then ₱299 a month. The administrator manages subscriptions on `/admin`.
+Teachers start in Basic. Choosing Subscribe and completing Polar checkout with a card starts the 30-day trial. Polar charges ₱299 monthly after the trial unless the teacher cancels first.
 
 ### Polar billing
 
-Create a fixed recurring monthly product named Pandu Teacher Pro in Polar at ₱299. Pandu runs the trial itself. Set `POLAR_TEACHER_PRODUCT_ID`, `POLAR_ACCESS_TOKEN`, `POLAR_WEBHOOK_SECRET`, and `SUPABASE_SERVICE_ROLE_KEY` in Vercel. The Polar token needs checkout write, customer read, and customer session write access. Point a raw Polar webhook for `customer.state_changed` at `/api/polar-webhook` and apply `supabase/schema.sql` before enabling checkout.
+Create a fixed recurring monthly product in Polar at ₱299. Checkout requests a card-backed 30-day Polar trial for eligible teachers. Set `POLAR_TEACHER_PRODUCT_ID`, `POLAR_ACCESS_TOKEN`, `POLAR_WEBHOOK_SECRET`, and `SUPABASE_SERVICE_ROLE_KEY` in Vercel. The Polar token needs checkout write, customer read, and customer session write access. Point a raw Polar webhook for `customer.state_changed` at `/api/polar-webhook` and apply `supabase/schema.sql` before enabling checkout. The schema clears old automatic trial dates while preserving paid access.
+
+The hourly Vercel reminder job sends one email when an active trial enters its last seven days. Configure `CRON_SECRET`, `RESEND_API_KEY`, and `BILLING_EMAIL_FROM` with a verified sending domain. Polar can also send its built-in reminder three days before the trial ends.
 
 For a sandbox deployment, set `POLAR_ENV=sandbox` and `POLAR_SUPABASE_URL` to a separate test project. Configure the test app to use that project's public settings and the sandbox Vercel site. Keep secrets in Vercel. Check a sandbox checkout, webhook delivery, renewal, and cancellation before enabling live payments.
 
 ## Download
 
-Get the newest installer from [Releases](../../releases/latest): `Guro_x.y.z_x64-setup.exe` (recommended) or the `.msi`.
+Get the newest direct-download installer from [Releases](../../releases/latest): the `-setup.exe` or `.msi`.
+
+### Microsoft Store
+
+Reserve **E-Pandu** in Partner Center. Under Product identity, copy **Package/Identity/Name**, **Package/Identity/Publisher** and **Package/Properties/PublisherDisplayName** into GitHub Actions variables `EPANDU_STORE_PACKAGE_NAME`, `EPANDU_STORE_PUBLISHER` and `EPANDU_STORE_PUBLISHER_DISPLAY_NAME`. Set `EPANDU_STORE_PRODUCT_ID` to the Store product ID for the in-app update link.
+
+Run **E-Pandu Store package** with **Require the registered Partner Center package identity** selected. Upload its MSIX to Partner Center. Builds without a Partner Center identity produce a `-preview.msix` for package validation. Store installations receive updates from Microsoft Store.
+
+Use the deployed `/privacy.html` page as the listing's privacy URL. The Win32 desktop package needs `runFullTrust` to use Tauri and store the teacher's SQLite data and files locally. In certification notes, provide a dedicated synthetic teacher login and describe how to test Basic and an enabled subscription without making a real payment. Verify the Store-signed installation through a flight before publishing to everyone.
 
 ## How the parts connect
 

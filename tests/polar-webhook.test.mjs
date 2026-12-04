@@ -25,6 +25,7 @@ test("only the matching active product grants access through its paid period", (
   const active = { product_id: "teacher-pro", status: "active", current_period_end: periodEnd };
   assert.equal(paidThrough([{ ...active, cancel_at_period_end: true }], "teacher-pro"), periodEnd);
   assert.equal(paidThrough([{ ...active, status: "canceled" }], "teacher-pro"), null);
+  assert.equal(paidThrough([{ ...active, status: "past_due" }], "teacher-pro"), null);
   assert.equal(paidThrough([active], "another-product"), null);
   assert.equal(paidThrough([], "teacher-pro"), null);
 });
@@ -42,10 +43,11 @@ test("signed sandbox events update the linked teacher and clear access when the 
   t.mock.method(globalThis, "fetch", async (url, options) => {
     const target = new URL(url);
     assert.equal(target.origin, env.POLAR_SUPABASE_URL);
-    assert.equal(target.pathname, "/rest/v1/teachers");
-    assert.equal(target.searchParams.get("id"), `eq.${teacher}`);
-    assert.equal(options.method, "PATCH");
-    writes.push(JSON.parse(options.body));
+    assert.equal(target.pathname, "/rest/v1/rpc/apply_polar_teacher_state");
+    assert.equal(options.method, "POST");
+    const write = JSON.parse(options.body);
+    assert.equal(write.p_teacher, teacher);
+    writes.push(write);
     return new Response(null, { status: 204 });
   });
   const original = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
@@ -71,7 +73,11 @@ test("signed sandbox events update the linked teacher and clear access when the 
     await webhook(request, { status(code) { status = code; return this; }, end() {} });
     return status;
   }
+  const trialStart = new Date().toISOString();
+  const trialEnd = new Date(Date.now() + 30 * 86400_000).toISOString();
+  assert.equal(await deliver("trial", [{ product_id: product, status: "trialing", trial_start: trialStart, trial_end: trialEnd }]), 204);
   assert.equal(await deliver("activation", [{ product_id: product, status: "active", current_period_end: periodEnd }]), 204);
   assert.equal(await deliver("expiration", []), 204);
-  assert.deepEqual(writes.map((write) => write.polar_paid_until), [periodEnd, null]);
+  assert.deepEqual(writes.map((write) => write.p_paid_until), [null, periodEnd, null]);
+  assert.deepEqual(writes.map((write) => write.p_trial_end), [trialEnd, null, null]);
 });

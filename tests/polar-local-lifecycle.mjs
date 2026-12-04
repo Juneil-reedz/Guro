@@ -49,6 +49,7 @@ try {
   const teacher = await signedInAccount("teacher");
   result(await teacher.client.rpc("ensure_teacher", { p_name: "Pandu Test Teacher", p_school: "Sandbox" }));
   const active = async () => result(await teacher.client.rpc("teacher_active", { t: teacher.id }));
+  assert.equal(await active(), false);
   const { session } = result(await teacher.client.auth.getSession());
   const actualFetch = globalThis.fetch;
   globalThis.fetch = (input, init) => {
@@ -61,8 +62,12 @@ try {
     assert.equal(request.external_customer_id, teacher.id);
     assert.deepEqual(request.products, [product]);
     assert.equal(request.success_url, "http://127.0.0.1:4173/api/polar-return");
-    return Response.json({ currency: "php", amount: 29900,
+    assert.equal(request.allow_trial, true);
+    assert.equal(request.trial_interval, "day");
+    assert.equal(request.trial_interval_count, 30);
+    return Response.json({ currency: "php", amount: 29900, tax_behavior: "inclusive",
       product: { recurring_interval: "month", recurring_interval_count: 1 },
+      active_trial_interval: "day", active_trial_interval_count: 30, is_payment_setup_required: true,
       url: "https://sandbox.polar.sh/checkout/local-fixture" });
   };
   try {
@@ -79,11 +84,23 @@ try {
   } finally {
     globalThis.fetch = actualFetch;
   }
-  result(await admin.from("teachers").update({ plan: "free" }).eq("id", teacher.id));
   assert.equal(await active(), false);
   const time = Date.now();
+  const trial = { product_id: product, status: "trialing", trial_start: new Date(time).toISOString(), trial_end: new Date(time + 30 * 86400_000).toISOString() };
+  await deliver(teacher.id, time, [trial]);
+  assert.equal(await active(), true);
+  await deliver(teacher.id, time + 1, [{ ...trial, cancel_at_period_end: true }]);
+  const trialState = result(await teacher.client.from("teachers").select("trial_started_at,trial_ends,polar_trial_cancels,polar_paid_until").eq("id", teacher.id).single());
+  assert.equal(Date.parse(trialState.trial_started_at), time);
+  assert.equal(Date.parse(trialState.trial_ends), Date.parse(trial.trial_end));
+  assert.equal(trialState.polar_trial_cancels, true);
+  assert.equal(trialState.polar_paid_until, null);
+  await deliver(teacher.id, time + 2, []);
+  assert.equal(await active(), false);
+  console.log("PASS: signup stayed Basic, Polar activated the trial, and cancellation removed trial access at expiry");
+  const afterTrial = time + 3;
   const subscription = { product_id: product, status: "active", current_period_end: new Date(time + 86400_000).toISOString() };
-  await deliver(teacher.id, time, [subscription]);
+  await deliver(teacher.id, afterTrial, [subscription]);
   assert.equal(await active(), true);
   console.log("PASS: signed subscription event activated the linked teacher in local Supabase");
 
@@ -114,15 +131,15 @@ try {
 
   const renewed = { ...subscription, current_period_end: new Date(time + 31 * 86400_000).toISOString() };
   const paidUntil = async () => result(await teacher.client.from("teachers").select("polar_paid_until").eq("id", teacher.id).single()).polar_paid_until;
-  await deliver(teacher.id, time + 1, [renewed]);
+  await deliver(teacher.id, afterTrial + 1, [renewed]);
   assert.equal(Date.parse(await paidUntil()), Date.parse(renewed.current_period_end));
   assert.equal(await active(), true);
   assert.equal(result(await student.client.from("classes").select("id").eq("id", classId).single()).id, classId);
   console.log("PASS: renewal advanced the paid-through date without interrupting class access");
 
-  await deliver(teacher.id, time + 2, [{ ...renewed, cancel_at_period_end: true }]);
+  await deliver(teacher.id, afterTrial + 2, [{ ...renewed, cancel_at_period_end: true }]);
   assert.equal(await active(), true);
-  await deliver(teacher.id, time + 3, []);
+  await deliver(teacher.id, afterTrial + 3, []);
   await deliver(teacher.id, time, [subscription]);
   assert.equal(await active(), false);
   const expiredPublish = await teacher.client.from("classes").insert({
@@ -134,7 +151,7 @@ try {
   console.log("PASS: one expired teacher hid only their own class from the shared student");
   console.log("PASS: access retained until the paid period ended, and a stale event could not restore it");
   const resumed = { ...renewed, current_period_end: new Date(time + 61 * 86400_000).toISOString() };
-  await deliver(teacher.id, time + 4, [resumed]);
+  await deliver(teacher.id, afterTrial + 4, [resumed]);
   assert.equal(Date.parse(await paidUntil()), Date.parse(resumed.current_period_end));
   assert.equal(await active(), true);
   assert.equal(result(await student.client.from("classes").select("id").eq("id", classId).single()).id, classId);
