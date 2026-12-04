@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import reminders from "../api/trial-reminders.js";
+import reminders, { parseSender } from "../api/trial-reminders.js";
 
 test("trial reminder authenticates the job and sends the charge and cancellation details once", async (t) => {
-  const env = { CRON_SECRET: "fixture-cron", RESEND_API_KEY: "fixture-mail", BILLING_EMAIL_FROM: "billing@example.com",
+  const env = { CRON_SECRET: "fixture-cron", BREVO_API_KEY: "fixture-mail", BILLING_EMAIL_FROM: "E-Pandu <billing@example.com>",
     SUPABASE_SERVICE_ROLE_KEY: "fixture-service", POLAR_ENV: "production" };
   const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
   Object.assign(process.env, env);
@@ -16,17 +16,26 @@ test("trial reminder authenticates the job and sends the charge and cancellation
   const teacher = { id: "test-teacher", email: "teacher@example.com", trial_started_at: "2026-12-01T00:00:00Z",
     trial_ends: new Date(Date.now() + 6 * 86400_000).toISOString() };
   let sent = 0;
+  let checks = 0;
   let marked = false;
+  let keyWorks = true;
   t.mock.method(globalThis, "fetch", async (url, options) => {
     const target = new URL(url);
-    if (target.hostname === "api.resend.com") {
-      assert.ok(options.headers["Idempotency-Key"].includes(teacher.id));
+    if (target.hostname === "api.brevo.com") {
+      assert.equal(options.headers["api-key"], "fixture-mail");
+      if (target.pathname === "/v3/smtp/statistics/aggregatedReport") {
+        checks++;
+        return keyWorks ? Response.json({ requests: 0 }) : Response.json({ code: "unauthorized" }, { status: 401 });
+      }
+      assert.equal(target.pathname, "/v3/smtp/email");
+      assert.equal(options.method, "POST");
       const email = JSON.parse(options.body);
-      assert.deepEqual(email.to, [teacher.email]);
-      assert.match(email.text, /automatically charge ₱299/);
-      assert.match(email.text, /cancel before the charge/);
+      assert.deepEqual(email.sender, { name: "E-Pandu", email: "billing@example.com" });
+      assert.deepEqual(email.to, [{ email: teacher.email }]);
+      assert.match(email.textContent, /automatically charge ₱299/);
+      assert.match(email.textContent, /cancel before the charge/);
       sent++;
-      return Response.json({ id: "email-id" });
+      return Response.json({ messageId: "<email-id@smtp-relay.mailin.fr>" }, { status: 201 });
     }
     assert.equal(target.pathname, "/rest/v1/teachers");
     if (options.method === "PATCH") {
@@ -50,7 +59,23 @@ test("trial reminder authenticates the job and sends the charge and cancellation
     return status;
   }
   assert.equal(await run("Bearer wrong"), 401);
+  assert.equal(checks, 0);
   assert.equal(await run("Bearer fixture-cron"), 200);
   assert.equal(await run("Bearer fixture-cron"), 200);
   assert.equal(sent, 1);
+  // The key is used on every daily run, even when nobody needs a reminder, so Brevo doesn't expire it.
+  assert.equal(checks, 2);
+  // An expired or wrong key is reported and no email is attempted.
+  keyWorks = false;
+  marked = false;
+  assert.equal(await run("Bearer fixture-cron"), 502);
+  assert.equal(sent, 1);
+});
+
+test("billing sender accepts a name with an address or a plain address", () => {
+  assert.deepEqual(parseSender("E-Pandu <me@gmail.com>"), { name: "E-Pandu", email: "me@gmail.com" });
+  assert.deepEqual(parseSender('"E-Pandu Billing" <me@gmail.com>'), { name: "E-Pandu Billing", email: "me@gmail.com" });
+  assert.deepEqual(parseSender("me@gmail.com"), { name: "E-Pandu", email: "me@gmail.com" });
+  assert.equal(parseSender(""), null);
+  assert.equal(parseSender("E-Pandu"), null);
 });
