@@ -22,7 +22,7 @@ html.dark .side{border-right-color:#4a3a22}
 .mark{width:46px;height:46px;border-radius:14px;background:var(--chalk);display:grid;place-items:center;flex:none;transform:rotate(-4deg);box-shadow:0 8px 18px -8px #000a}
 .mark svg{width:28px;height:28px}
 .brand b{font-size:24px;font-weight:700;display:block;color:#fff}
-.brand small{display:block;font-size:12.5px;color:#cfe0d6;opacity:.85}
+.brand small{display:block;font-size:12.5px;color:#cfe0d6;opacity:.85;text-wrap:balance;margin-top:2px}
 .nav{display:flex;flex-direction:column;gap:4px;padding:10px 12px}
 .nav a,.navb{display:flex;gap:12px;align-items:center;padding:10px 14px;border-radius:13px;color:#cfe0d6;text-decoration:none;font-weight:500;min-height:46px;border:0;background:none;cursor:pointer;width:100%;text-align:left}
 .nav a:hover,.navb:hover{background:#ffffff12;color:#fff}
@@ -233,7 +233,7 @@ html.dark .msgs{background:var(--card)}
 #loadbar.on{opacity:1;animation:load .45s ease-out forwards}
 @keyframes load{0%{width:0}60%{width:75%}100%{width:100%}}
 .nt{position:relative}.nt.out{opacity:0;transform:translateX(30px);transition:.3s}
-.nt .ni svg{width:18px;height:18px}.nt .nx{border:0;background:none;color:var(--mute);cursor:pointer;font-size:18px;width:28px;height:28px;border-radius:8px}
+.nt .ni svg{width:18px;height:18px}.nt .ncount{margin-left:8px;font-size:12px;font-weight:700;color:var(--mute);font-variant-numeric:tabular-nums}.nt .nx{border:0;background:none;color:var(--mute);cursor:pointer;font-size:18px;width:28px;height:28px;border-radius:8px}
 .linkbtn{border:0;background:none;color:var(--blue);font-weight:600;cursor:pointer;padding:0;margin-top:6px}
 input.bad,select.bad,textarea.bad{border-color:var(--red);box-shadow:0 0 0 3px color-mix(in srgb,var(--red) 18%,transparent)}
 .field-err{color:var(--red);font-size:14px;font-weight:600}
@@ -266,6 +266,17 @@ input.bad,select.bad,textarea.bad{border-color:var(--red);box-shadow:0 0 0 3px c
 #splash .mark{width:88px;height:88px;border-radius:26px;margin:0 auto 18px}#splash .mark svg{width:52px;height:52px}
 #splash h1{font-size:52px;color:#fff}#splash p{color:#d5e3da}
 .prog{height:8px;border-radius:4px;background:#ffffff22;overflow:hidden;width:min(300px,70vw);margin:22px auto 10px}.prog i{display:block;height:100%;width:0;background:var(--chalk);transition:width .3s}
+.subcard>p{margin-top:14px}
+.plans{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:18px}
+.plan{border:1.5px solid var(--line);border-radius:16px;padding:16px 18px}
+.plan .row{flex-wrap:nowrap;gap:8px;min-height:26px}.plan .tag{font-size:12px;padding:2px 9px}
+.plan b{display:inline-flex;align-items:center;gap:7px;font-size:15.5px;white-space:nowrap}
+.plan b svg{width:17px;height:17px;color:var(--chalk-d)}
+.plan .price{font-size:30px;font-weight:700;letter-spacing:-.02em;margin:6px 0 4px;font-variant-numeric:tabular-nums}
+.plan .price small{font-size:14px;font-weight:600;color:var(--mute);letter-spacing:0;margin-left:2px}
+.plan p{font-size:14px;color:var(--mute);line-height:1.5}
+.plan.on{border-color:var(--pri);box-shadow:0 0 0 3px color-mix(in srgb,var(--pri) 14%,transparent)}
+@media(max-width:700px){.plans{grid-template-columns:minmax(0,1fr)}}
 .paid-crown{display:inline-flex;align-items:center;color:var(--chalk-d);margin-inline-start:.45em;flex:none}
 .paid-crown svg{width:16px;height:16px;flex:none}
 #printarea{display:none}

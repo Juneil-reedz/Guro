@@ -42,19 +42,38 @@ export const I = {
 export const icon = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${I[k]}</svg>`;
 
 const NI = { ok: '<path d="M5 12.5l4.5 4.5L19 7.5"/>', err: '<path d="M7 7l10 10M17 7 7 17"/>', info: '<path d="M12 11v6M12 7.5h.01"/>' };
-export function notify(kind, title, msg = "", ms = 4200, action) {
-  const box = $("toasts"), n = document.createElement("div");
+// Short confirmations leave quickly; problems stay long enough to read. The same message shown again
+// updates the one on screen with a count instead of stacking a copy, and hovering keeps a message open.
+const TOAST_MS = { ok: 3200, info: 4200, err: 6500 };
+export function notify(kind, title, msg = "", ms, action) {
+  const box = $("toasts"), key = `${kind}|${title}|${msg}`;
+  ms ??= TOAST_MS[kind] || 4200;
+  const same = [...box.children].find((x) => x.dataset.key === key && !x.classList.contains("out"));
+  if (same) {
+    const count = (Number(same.dataset.count) || 1) + 1;
+    same.dataset.count = count;
+    same.querySelector(".ncount").textContent = `×${count}`;
+    same.restart(ms);
+    return;
+  }
+  const n = document.createElement("div");
   n.className = "nt " + kind;
+  n.dataset.key = key;
   n.setAttribute("role", kind === "err" ? "alert" : "status");
-  n.innerHTML = `<div class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">${NI[kind] || NI.info}</svg></div><div><b>${esc(title)}</b>${msg ? `<p>${esc(msg)}</p>` : ""}${action ? `<button class="linkbtn">${esc(action.label)}</button>` : ""}</div><button class="nx" aria-label="Dismiss">×</button>`;
-  const kill = () => { n.classList.add("out"); setTimeout(() => n.remove(), 300); };
+  n.innerHTML = `<div class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">${NI[kind] || NI.info}</svg></div><div><b>${esc(title)}<span class="ncount"></span></b>${msg ? `<p>${esc(msg)}</p>` : ""}${action ? `<button class="linkbtn">${esc(action.label)}</button>` : ""}</div><button class="nx" aria-label="Dismiss">×</button>`;
+  let timer;
+  const kill = () => { clearTimeout(timer); n.classList.add("out"); setTimeout(() => n.remove(), 300); };
+  n.restart = (wait) => { clearTimeout(timer); timer = setTimeout(kill, wait); };
+  n.onmouseenter = () => clearTimeout(timer);
+  n.onmouseleave = () => n.restart(2000);
   n.querySelector(".nx").onclick = kill;
   if (action) n.querySelector(".linkbtn").onclick = () => { action.run(); kill(); };
   box.appendChild(n);
-  while (box.children.length > 4) box.firstChild.remove();
-  setTimeout(kill, ms);
+  const shown = [...box.children].filter((x) => !x.classList.contains("out"));
+  shown.slice(0, Math.max(0, shown.length - 3)).forEach((x) => x.querySelector(".nx").click());
+  n.restart(ms);
 }
-export const fail = (e, title = "That didn't work") => notify("err", title, errText(e), 6500);
+export const fail = (e, title = "That didn't work") => notify("err", title, errText(e));
 
 export async function busy(btn, label, fn) {
   if (btn?.classList.contains("busy")) return;

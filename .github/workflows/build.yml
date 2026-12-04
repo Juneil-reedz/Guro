@@ -30,6 +30,8 @@ jobs:
         with:
           workspaces: src-tauri
       - run: npm ci
+      - name: Billing tests
+        run: node --test tests/polar-checkout.test.mjs tests/polar-webhook.test.mjs tests/trial-reminders.test.mjs
       - name: Rust tests
         run: cargo test --lib --no-default-features
         working-directory: src-tauri

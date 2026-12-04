@@ -41,13 +41,25 @@ const IC = {
 };
 const svg = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${IC[k]}</svg>`;
 
-function notify(kind, title, msg = "", ms = 3800) {
+// Messages sit above the tab bar so they never cover the page you're reading. The same message again
+// updates the one on screen; at most two show at once, and a tap closes one.
+const TOAST_MS = { ok: 3000, info: 4000, err: 6000 };
+function notify(kind, title, msg = "", ms) {
+  const box = $("toasts"), key = `${kind}|${title}|${msg}`;
+  ms ??= TOAST_MS[kind] || 4000;
+  const same = [...box.children].find((x) => x.dataset.key === key);
+  if (same) { same.restart(ms); return; }
   const n = document.createElement("div");
   n.className = "nt " + kind;
+  n.dataset.key = key;
+  n.setAttribute("role", kind === "err" ? "alert" : "status");
   n.innerHTML = `<div class="ni">${kind === "ok" ? "✓" : kind === "err" ? "!" : "i"}</div><div><b>${esc(title)}</b>${msg ? `<p>${esc(msg)}</p>` : ""}</div>`;
-  $("toasts").appendChild(n);
-  while ($("toasts").children.length > 3) $("toasts").firstChild.remove();
-  setTimeout(() => n.remove(), ms);
+  let timer;
+  n.restart = (wait) => { clearTimeout(timer); timer = setTimeout(() => n.remove(), wait); };
+  n.onclick = () => n.remove();
+  box.appendChild(n);
+  while (box.children.length > 2) box.firstChild.remove();
+  n.restart(ms);
 }
 const errText = (e) => (e?.message === "Failed to fetch" ? "No internet connection. Try again when you're online." : e?.message || String(e));
 async function busy(btn, label, fn) {
@@ -443,7 +455,7 @@ function route() {
   if (h[0] === "class" && h[1]) { if (St.room !== h[1]) { St.wq = ""; St.wf = "all"; } St.tab = "classes"; St.room = h[1]; St.rtab = ["grades", "work", "materials", "chat"].includes(h[2]) ? h[2] : "grades"; }
   else { St.room = null; St.tab = ["classes", "news", "profile", "offline"].includes(h[0]) ? h[0] : "classes"; }
 }
-addEventListener("hashchange", () => { route(); if (St.user) { render(); if (!(St.room && St.rtab === "chat")) scrollTo(0, 0); } });
+addEventListener("hashchange", () => { document.querySelectorAll("#toasts .nt.err").forEach((n) => n.remove()); route(); if (St.user) { render(); if (!(St.room && St.rtab === "chat")) scrollTo(0, 0); } });
 
 // Files open inside E-Pandu: pictures and PDFs show in a viewer; other files download with their real name.
 const VIEW = { url: null };
@@ -637,7 +649,7 @@ function authScreen() {
   $("app").innerHTML = `<div class="auth"><div class="board"><div class="mark">${MARK}</div><h1>E-Pandu for students</h1><p>See announcements from your teachers, your own grades and attendance, hand in work and message your teacher.</p></div>
   <div class="seg"><button data-mode="up" class="${mode === "up" ? "on" : ""}">Create account</button><button data-mode="in" class="${mode === "in" ? "on" : ""}">Sign in</button></div>
   <form id="authform" novalidate><label>Email<input id="a_email" type="email" autocomplete="email" autocapitalize="off"></label><label>Password<input id="a_pw" type="password" autocomplete="${mode === "up" ? "new-password" : "current-password"}" placeholder="${mode === "up" ? "At least 8 characters" : ""}"></label><div class="err" id="aerr" hidden></div><button class="btn pri wide" id="abtn" type="submit">${mode === "up" ? "Create account" : "Sign in"}</button>${mode === "in" ? '<button class="btn wide" type="button" data-act="forgot">Forgot your password?</button>' : ""}</form>
-  <p class="small mute" style="text-align:center">After signing in, you join each class with its code and your student number.</p></div>`;
+  <ol class="steps"><li><b>Make your account</b><span>Use an email you can open on this phone.</span></li><li><b>Join your class</b><span>Enter the class code from your teacher and your student number.</span></li><li><b>Wait for approval</b><span>Your teacher checks your name, then your grades, work and chat appear.</span></li></ol></div>`;
   $("authform").onsubmit = (e) => {
     e.preventDefault();
     const email = $("a_email").value.trim(), pw = $("a_pw").value, err = $("aerr");

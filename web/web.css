@@ -71,9 +71,14 @@ label{display:grid;gap:6px;font-size:14px;font-weight:600;color:var(--mute)}
 .auth .board{border-radius:22px;padding:22px;color:#fff;background:linear-gradient(140deg,#24473f,#16302a);border:6px solid #8a6b3f;display:grid;gap:8px}
 .auth .board h1{color:#fff}.auth .board p{color:#d5e3da;font-size:14.5px}
 .auth form{display:grid;gap:14px}
+.steps{list-style:none;counter-reset:step;display:grid;gap:14px;margin:6px 4px 0;padding:0}
+.steps li{counter-increment:step;display:grid;grid-template-columns:30px minmax(0,1fr);column-gap:12px;align-items:start}
+.steps li::before{content:counter(step);grid-row:span 2;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-weight:700;font-size:14px;color:var(--pri);background:var(--panel);border:1.5px solid var(--line)}
+.steps b{font-size:15px}.steps span{font-size:13.5px;color:var(--mute);line-height:1.45}
 .err{color:var(--red);font-weight:600;font-size:14px}
-#toasts{position:fixed;left:50%;transform:translateX(-50%);top:calc(70px + env(safe-area-inset-top));z-index:70;display:grid;gap:10px;width:min(420px,calc(100vw - 24px))}
-.nt{display:grid;grid-template-columns:30px minmax(0,1fr);gap:10px;align-items:start;padding:12px 14px;border-radius:16px;background:var(--card);border:1px solid var(--line);box-shadow:0 20px 40px -20px #1d242188;animation:pop .3s}
+#toasts{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(84px + env(safe-area-inset-bottom));z-index:70;display:grid;gap:8px;width:min(420px,calc(100vw - 24px))}
+body:not(:has(.tabbar)) #toasts{bottom:calc(20px + env(safe-area-inset-bottom))}
+.nt{display:grid;grid-template-columns:30px minmax(0,1fr);gap:10px;align-items:start;padding:12px 14px;cursor:pointer;border-radius:16px;background:var(--card);border:1px solid var(--line);box-shadow:0 20px 40px -20px #1d242188;animation:pop .3s}
 .nt .ni{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:700;font-size:15px}
 .nt.ok .ni{background:var(--good)}.nt.err .ni{background:var(--red)}.nt.info .ni{background:var(--pri)}
 .nt b{display:block;font-size:15px}.nt p{font-size:13.5px;color:var(--mute)}

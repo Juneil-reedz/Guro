@@ -8,8 +8,8 @@ on:
         type: boolean
         default: false
   push:
-    branches: [codex/pandu-build]
-    paths: [".github/workflows/store.yml", "scripts/package-store.ps1", "src/**", "src-tauri/**", "index.html", "package*.json"]
+    branches: [main, codex/pandu-build]
+    paths: [".github/workflows/store.yml", "scripts/package-store.ps1", "src/**", "src-tauri/**", "index.html", "package*.json", "api/**", "tests/**"]
 
 permissions:
   contents: read
@@ -36,7 +36,7 @@ jobs:
           workspaces: src-tauri
       - run: npm ci
       - name: Test billing and reminders
-        run: node --test tests/polar-webhook.test.mjs tests/trial-reminders.test.mjs
+        run: node --test tests/polar-checkout.test.mjs tests/polar-webhook.test.mjs tests/trial-reminders.test.mjs
       - name: Build the Store executable
         run: npm run tauri build -- --no-bundle
       - name: Package MSIX
