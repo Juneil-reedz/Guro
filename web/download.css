@@ -1,0 +1,89 @@
+/* The E-Pandu download page. The chalkboard is the one loud thing; everything else is paper and ink. */
+:root{color-scheme:light;--paper:#f5f4ef;--card:#fff;--line:#dedbd0;--ink:#1d2421;--mute:#5d655f;--board:#1e3d36;--board2:#16302a;--wood:#8a6b3f;--wood2:#6f5430;--chalk:#f2c94c;--chalkink:#f4f1e6;--pri:#24574b;--code:#ebe9e1}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--paper:#0e1513;--card:#152019;--line:#26362f;--ink:#e9efe9;--mute:#9aa9a1;--pri:#3b8a75;--code:#1b2822}}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+body{margin:0;background:var(--paper);color:var(--ink);font:17px/1.6 Lexend,system-ui,sans-serif}
+a{color:var(--pri);text-underline-offset:3px}
+h1,h2,h3{margin:0;line-height:1.15}
+p,dl,dd,ol,ul{margin:0}
+[hidden]{display:none!important}
+:focus-visible{outline:3px solid var(--chalk);outline-offset:3px;border-radius:6px}
+
+.top,main,.foot{width:min(1080px,100% - 40px);margin-inline:auto}
+.top{display:flex;align-items:center;justify-content:space-between;padding:20px 0}
+.brand{display:flex;align-items:center;gap:10px;color:var(--ink);text-decoration:none;font-size:20px}
+.mark{width:38px;height:38px;border-radius:12px;background:var(--chalk);display:grid;place-items:center;transform:rotate(-4deg)}
+.mark svg{width:24px;height:24px}
+.toplink{font-weight:600;font-size:15px}
+
+/* The chalkboard, with its wooden frame and chalk ledge. */
+.frame{margin-top:8px;border-radius:22px;background:linear-gradient(160deg,var(--wood),var(--wood2));padding:12px 12px 0;box-shadow:0 18px 40px -24px #1d2421aa}
+.board{border-radius:12px;padding:clamp(28px,6vw,64px) clamp(22px,6vw,64px) clamp(30px,5vw,52px);color:var(--chalkink);
+  background:radial-gradient(ellipse at 18% 22%,#ffffff14,transparent 45%),radial-gradient(ellipse at 82% 78%,#ffffff0b,transparent 40%),linear-gradient(140deg,#24473f,var(--board2))}
+.board{position:relative;overflow:hidden}
+.sample{position:absolute;right:clamp(28px,5vw,64px);top:50%;transform:translateY(-50%) rotate(-2deg);width:330px;color:#f4f1e6d9;font-size:15px}
+.sample-title{color:var(--chalk);font-weight:600;margin-bottom:10px}
+.sample table{width:100%;border-collapse:collapse}
+.sample th{font-weight:600;text-align:left;padding:0 8px 8px 0;border-bottom:2px solid #f4f1e655;color:#f4f1e6b3}
+.sample td{padding:8px 8px 8px 0;border-bottom:1px dashed #f4f1e633}
+.sample th:not(:first-child),.sample td:not(:first-child){text-align:right}
+.sample i{font-style:normal;color:#f2c94ccc}
+@media(min-width:1001px){.board h1,.board .lead{max-width:min(52ch,100% - 380px)}}
+@media(max-width:1000px){.sample{display:none}}
+.hello{color:var(--chalk);font-weight:600;font-size:16px}
+.board h1{font-size:clamp(34px,5.6vw,58px);font-weight:700;letter-spacing:-.02em;max-width:15ch;margin-top:10px;text-shadow:0 0 1px #f4f1e655}
+.lead{color:#d3e1d8;font-size:clamp(17px,1.9vw,19px);max-width:52ch;margin-top:18px}
+.get{display:flex;flex-wrap:wrap;align-items:center;gap:12px 18px;margin-top:30px}
+.meta{color:#b9cbc0;font-size:15px}
+.also{color:#b9cbc0;font-size:15px;margin-top:14px}
+.also a{color:var(--chalkink)}
+.ledge{height:30px;position:relative}
+.chalkstick{position:absolute;bottom:9px;left:12%;width:46px;height:9px;border-radius:5px;background:#f6f2e6;transform:rotate(-3deg)}
+.chalkstick.short{left:calc(12% + 58px);width:24px;background:var(--chalk);transform:rotate(4deg)}
+.eraser{position:absolute;bottom:7px;right:10%;width:70px;height:15px;border-radius:4px;background:linear-gradient(#3b3f3c 0 55%,#d9d2bf 55%)}
+
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 20px;border-radius:14px;border:1px solid var(--line);background:var(--card);color:var(--ink);font-weight:600;text-decoration:none;white-space:nowrap}
+.btn.pri{background:var(--pri);border-color:var(--pri);color:#fff}
+.btn.chalk{background:var(--chalk);border-color:var(--chalk);color:#2b2205;min-height:56px;padding:0 28px;font-size:18px}
+.btn:hover{filter:brightness(1.06)}
+
+/* Each section: heading on the left, content on the right; stacked on narrow screens. */
+.band{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2.4fr);gap:20px 48px;padding:56px 0;border-bottom:1px solid var(--line)}
+.band:last-child{border-bottom:0}
+.band h2{font-size:24px;letter-spacing:-.01em}
+@media(max-width:760px){.band{grid-template-columns:1fr;padding:40px 0}}
+
+.keeps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:26px 36px}
+.keeps dt{font-weight:700}
+.keeps dd{color:var(--mute);margin-top:4px}
+.keeps div:last-child{grid-column:1/-1;max-width:62ch}
+@media(max-width:600px){.keeps{grid-template-columns:1fr}}
+
+.version{color:var(--mute);margin-bottom:14px}
+.tabs{display:inline-flex;gap:4px;padding:4px;border-radius:14px;background:var(--code);margin-bottom:18px}
+.tabs button{border:0;background:none;border-radius:10px;padding:8px 18px;min-height:42px;font:inherit;font-weight:600;color:var(--mute);cursor:pointer}
+.tabs button[aria-selected="true"]{background:var(--card);color:var(--ink);box-shadow:0 1px 3px #1d242122}
+.files{list-style:none;padding:0;border:1px solid var(--line);border-radius:18px;background:var(--card)}
+.files li{display:grid;grid-template-columns:1fr auto auto;align-items:center;gap:14px 20px;padding:18px 20px}
+.files li+li{border-top:1px solid var(--line)}
+.files b{display:block}
+.files span{color:var(--mute);font-size:15px}
+.files .size{white-space:nowrap}
+@media(max-width:600px){.files li{grid-template-columns:1fr auto}.files .btn{grid-column:1/-1}}
+.os h3{font-size:18px;margin:30px 0 10px}
+.steps{padding-left:24px;display:grid;gap:8px;max-width:64ch}
+.steps li::marker{font-weight:700;color:var(--pri)}
+code{font:15px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--code);padding:2px 7px;border-radius:6px;overflow-wrap:anywhere}
+.note{margin-top:28px;color:var(--mute)}
+
+.price{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+.plan{border:1px solid var(--line);border-radius:18px;padding:22px;background:var(--card)}
+.plan p+p{color:var(--mute);margin-top:8px}
+.amount{font-size:34px;font-weight:700;letter-spacing:-.02em}
+.amount small{font-size:17px;font-weight:600;color:var(--mute);letter-spacing:0}
+@media(max-width:600px){.price{grid-template-columns:1fr}}
+.wide{max-width:62ch}
+
+.foot{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;padding:28px 0 44px;color:var(--mute);font-size:15px;border-top:1px solid var(--line)}

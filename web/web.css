@@ -429,3 +429,4 @@ html,body{overscroll-behavior-y:contain}
 .e2eebar b{display:block;font-size:15px}.e2eebar span{font-size:13.5px;color:var(--mute)}
 .gonetext svg{width:14px;height:14px;vertical-align:-2px;margin-right:4px}
 .linkbtn{border:0;background:none;color:var(--pri);font-weight:600;cursor:pointer;padding:10px 0;justify-self:center}
+.teacherlink{text-align:center}.teacherlink a{color:var(--pri);font-weight:600}

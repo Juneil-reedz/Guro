@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1e3d36">
+<meta name="description" content="Download E-Pandu for teachers: gradebook, attendance, lessons and schedules on your own computer, with a student app for sharing grades, materials and assignments.">
+<title>Download E-Pandu for teachers</title>
+<link rel="icon" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/download">
+    <span class="mark" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" stroke="#1e3d36" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8c4-2 8-2 12 1 4-3 8-3 12-1v17c-4-2-8-2-12 1-4-3-8-3-12-1z"/><path d="M16 9v17"/></svg></span>
+    <b>E-Pandu</b>
+  </a>
+  <a class="toplink" href="/">I'm a student</a>
+</header>
+
+<main>
+  <section class="frame" aria-labelledby="title">
+    <div class="board">
+      <div class="sample" aria-hidden="true">
+        <p class="sample-title">Class record, Midterm</p>
+        <table>
+          <tr><th>Student</th><th>Quiz 1</th><th>Quiz 2</th><th>Grade</th></tr>
+          <tr><td>Abad, Liza</td><td>18</td><td>19</td><td>1.50</td></tr>
+          <tr><td>Bautista, Rey</td><td>15</td><td>17</td><td>2.00</td></tr>
+          <tr><td>Cruz, Ana</td><td>20</td><td>20</td><td>1.00</td></tr>
+          <tr><td>Dizon, Paolo</td><td>12</td><td><i>absent</i></td><td>2.75</td></tr>
+        </table>
+      </div>
+      <p class="hello">For teachers</p>
+      <h1 id="title">Your class records, kept on your own computer.</h1>
+      <p class="lead">Gradebook, attendance, lessons and schedules that work without internet. When you're ready, share grades, materials and assignments with your students.</p>
+      <div class="get">
+        <a class="btn chalk" id="primary" href="/api/download?file=exe">Download for Windows</a>
+        <p class="meta" id="primary-meta">Windows 10 and 11</p>
+      </div>
+      <p class="also" id="also">Also for Linux. <a href="#downloads">See every download</a></p>
+    </div>
+    <div class="ledge" aria-hidden="true"><i class="chalkstick"></i><i class="chalkstick short"></i><i class="eraser"></i></div>
+  </section>
+
+  <section class="band" aria-labelledby="keeps">
+    <h2 id="keeps">What it keeps for you</h2>
+    <dl class="keeps">
+      <div><dt>Gradebook</dt><dd>Set your components and weights, and E&#8209;Pandu computes and transmutes each grade. Print or export class records to Excel.</dd></div>
+      <div><dt>Attendance</dt><dd>Take a whole class's attendance at once and see who's past the absence limit.</dd></div>
+      <div><dt>Lessons and schedule</dt><dd>Plan the week, keep your materials together, and see what's next each day.</dd></div>
+      <div><dt>Backups</dt><dd>Everything stays on your computer and works offline. A backup is saved every day, and you can save one any time.</dd></div>
+      <div><dt>Student app</dt><dd>Publish grades and attendance, post announcements and files, collect assignments and message students. Chats are end-to-end encrypted.</dd></div>
+    </dl>
+  </section>
+
+  <section class="band" id="downloads" aria-labelledby="dl-title">
+    <h2 id="dl-title">Downloads</h2>
+    <div>
+      <p class="version" id="version" hidden></p>
+      <div class="tabs" role="tablist" aria-label="Your computer">
+        <button role="tab" id="tab-windows" aria-controls="os-windows" aria-selected="true">Windows</button>
+        <button role="tab" id="tab-linux" aria-controls="os-linux" aria-selected="false" tabindex="-1">Linux</button>
+      </div>
+
+      <div class="os" id="os-windows" role="tabpanel" aria-labelledby="tab-windows">
+        <ul class="files">
+          <li><div><b>Installer</b><span>Recommended. Installs for you only, no administrator needed.</span></div><span class="size" data-size="exe"></span><a class="btn pri" href="/api/download?file=exe">Download .exe</a></li>
+          <li><div><b>MSI package</b><span>For school computers set up by an IT office.</span></div><span class="size" data-size="msi"></span><a class="btn" href="/api/download?file=msi">Download .msi</a></li>
+        </ul>
+        <h3>Installing on Windows</h3>
+        <ol class="steps">
+          <li>Open the file you downloaded.</li>
+          <li>If Windows shows "Windows protected your PC", choose <b>More info</b>, then <b>Run anyway</b>.</li>
+          <li>Follow the installer. E-Pandu opens when it's done and appears in the Start menu.</li>
+        </ol>
+      </div>
+
+      <div class="os" id="os-linux" role="tabpanel" aria-labelledby="tab-linux" hidden>
+        <ul class="files">
+          <li><div><b>AppImage</b><span>Runs on most 64-bit Linux systems without installing.</span></div><span class="size" data-size="appimage"></span><a class="btn pri" href="/api/download?file=appimage">Download AppImage</a></li>
+          <li><div><b>Debian package</b><span>For Ubuntu, Linux Mint, Debian and similar systems.</span></div><span class="size" data-size="deb"></span><a class="btn" href="/api/download?file=deb">Download .deb</a></li>
+        </ul>
+        <h3>Using the AppImage</h3>
+        <ol class="steps">
+          <li>Right-click the file, open <b>Properties</b>, and turn on <b>Allow executing file as program</b>. Or run <code>chmod +x E-Pandu_*.AppImage</code>.</li>
+          <li>Double-click it to open E-Pandu.</li>
+          <li>If it doesn't open on Ubuntu, install FUSE with <code>sudo apt install libfuse2t64</code> (on Ubuntu 22.04, <code>libfuse2</code>).</li>
+        </ol>
+        <h3>Installing the Debian package</h3>
+        <ol class="steps">
+          <li>Open a terminal in your Downloads folder.</li>
+          <li>Run <code>sudo apt install ./E-Pandu_*_amd64.deb</code>.</li>
+          <li>Open E-Pandu from your apps menu.</li>
+        </ol>
+      </div>
+      <p class="note">E-Pandu updates itself. When a new version is ready, it asks before installing.</p>
+    </div>
+  </section>
+
+  <section class="band" aria-labelledby="price">
+    <h2 id="price">Price</h2>
+    <div class="price">
+      <div class="plan">
+        <p class="amount">Free</p>
+        <p>Gradebook, attendance, lessons, schedules, reports and backups on your computer. Always free.</p>
+      </div>
+      <div class="plan">
+        <p class="amount">₱299<small> a month</small></p>
+        <p>Share classes with students through the student app. Every new teacher account gets it free for the first 30 days, with no card needed.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" aria-labelledby="students">
+    <h2 id="students">For your students</h2>
+    <div>
+      <p class="wide">Students don't install anything. They open <a href="/">e-pandu.vercel.app</a> on a phone or computer, sign in, and enter the class code you give them. You approve each one before they see the class.</p>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <p>Made by Fatima Reedzqha Asaad.</p>
+  <a href="/privacy">Privacy policy</a>
+</footer>
+<script type="module" src="./download.js"></script>
+</body>
+</html>

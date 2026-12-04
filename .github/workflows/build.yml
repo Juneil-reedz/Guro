@@ -31,7 +31,7 @@ jobs:
           workspaces: src-tauri
       - run: npm ci
       - name: Billing tests
-        run: node --test tests/e2ee.test.mjs tests/e2ee-pin.test.mjs tests/polar-checkout.test.mjs tests/polar-webhook.test.mjs tests/trial-reminders.test.mjs
+        run: node --test tests/download.test.mjs tests/e2ee.test.mjs tests/e2ee-pin.test.mjs tests/polar-checkout.test.mjs tests/polar-webhook.test.mjs tests/trial-reminders.test.mjs
       - name: Rust tests
         run: cargo test --lib --no-default-features
         working-directory: src-tauri
@@ -55,11 +55,52 @@ jobs:
             src-tauri/target/release/bundle/msi/*.msi
             src-tauri/target/release/bundle/msi/*.msi.sig
 
+  # AppImage (runs on most distributions) and .deb (Ubuntu, Mint, Debian). Built on the oldest supported Ubuntu so
+  # the AppImage also runs on older systems.
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Install Linux build libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libxdo-dev file
+      - run: npm ci
+      - name: Download page tests
+        run: node --test tests/download.test.mjs
+      - name: Skip update signing (no key added yet)
+        if: env.HAS_SIGNING_KEY != 'true'
+        run: node -e "const f='src-tauri/tauri.conf.json',fs=require('fs'),c=JSON.parse(fs.readFileSync(f));c.bundle.createUpdaterArtifacts=false;fs.writeFileSync(f,JSON.stringify(c,null,2))"
+      - name: Build the Linux packages
+        run: npm run tauri build -- --bundles appimage,deb
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ github.ref == 'refs/heads/main' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.ref == 'refs/heads/main' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+          VITE_WEB3FORMS_KEY: ${{ secrets.WEB3FORMS_KEY }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          if-no-files-found: error
+          path: |
+            src-tauri/target/release/bundle/appimage/*.AppImage
+            src-tauri/target/release/bundle/appimage/*.AppImage.sig
+            src-tauri/target/release/bundle/deb/*.deb
+            src-tauri/target/release/bundle/deb/*.deb.sig
+
   # Every build of main refreshes the release for the current version. Raising "version" in
   # tauri.conf.json (and Cargo.toml, package.json) starts a new release, and installed copies are offered the update.
   release:
-    if: github.ref == 'refs/heads/main'
-    needs: [windows]
+    # A Linux problem doesn't hold back the Windows release.
+    if: github.ref == 'refs/heads/main' && !cancelled() && needs.windows.result == 'success'
+    needs: [windows, linux]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -90,4 +131,8 @@ jobs:
             dist/**/*.exe.sig
             dist/**/*.msi
             dist/**/*.msi.sig
+            dist/**/*.AppImage
+            dist/**/*.AppImage.sig
+            dist/**/*.deb
+            dist/**/*.deb.sig
             dist/latest.json

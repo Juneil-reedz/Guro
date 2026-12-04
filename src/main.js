@@ -834,7 +834,7 @@ function showWelcome() {
   w.innerHTML = `<section class="board"><div><div class="mark" style="margin-bottom:18px">${MARK}</div><div class="hi">E-Pandu</div><h1>Your teaching, in one place</h1><ul><li>Class records that compute grades your school's way</li><li>Attendance in seconds, schedule and tasks</li><li>Lessons, materials and a question bank</li><li>A student app for grades, announcements, work and chat</li><li>Works offline; syncs when you're online</li></ul></div><div class="tray"></div></section>
   <div class="side-form"><div class="tools"><button class="icb" data-act="theme" aria-label="Switch theme" id="themebtn2"></button></div>
    <form id="authform" novalidate><div class="seg" style="width:100%"><button type="button" data-mode="up" class="on" style="flex:1">Create account</button><button type="button" data-mode="in" style="flex:1">Sign in</button></div>
-    <div><h1 id="authtitle">Create your Basic account</h1><p class="mute" id="authsub" style="margin-top:8px">Start in Basic. You can start a 30-day trial later by subscribing in Account.</p></div>
+    <div><h1 id="authtitle">Create your teacher account</h1><p class="mute" id="authsub" style="margin-top:8px">Your first 30 days include student features free, with no card needed. After that, your records stay free in Basic.</p></div>
     <div id="upfields" class="form"><label>Your name<input id="u_name" placeholder="e.g. Prof. Maria Santos" autocomplete="name"></label><label>School<input id="u_school" placeholder="e.g. Mindanao State University"></label></div>
     <label>Email<input id="u_email" type="email" autocomplete="email" autocapitalize="off"></label>
     <label>Password<input id="u_pw" type="password" autocomplete="new-password" placeholder="At least 8 characters"></label>
@@ -850,8 +850,8 @@ function showWelcome() {
     mode = m;
     w.querySelectorAll("[data-mode]").forEach((b) => b.classList.toggle("on", b.dataset.mode === m));
     $("upfields").hidden = m === "in"; $("forgot").hidden = m === "up";
-    $("authtitle").textContent = m === "up" ? "Create your Basic account" : "Welcome back";
-    $("authsub").textContent = m === "up" ? `Start in Basic. You can start a 30-day trial later by subscribing in Account.` : "Sign in with your E-Pandu account.";
+    $("authtitle").textContent = m === "up" ? "Create your teacher account" : "Welcome back";
+    $("authsub").textContent = m === "up" ? `Your first 30 days include student features free, with no card needed. After that, your records stay free in Basic.` : "Sign in with your E-Pandu account.";
     $("ubtn").textContent = m === "up" ? "Create account" : "Sign in";
     $("u_pw").autocomplete = m === "up" ? "new-password" : "current-password";
   };

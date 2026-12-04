@@ -1,3 +1,3 @@
-- Guro is now Pandu.
-- Students can save lesson files for offline use and queue submissions until they reconnect.
-- The teacher plan is ₱299 per month after a 30-day free trial.
+- E-Pandu now runs on Linux too.
+- The student app has a new address: e-pandu.vercel.app. The old address keeps working.
+- New download page for teachers at e-pandu.vercel.app/download.

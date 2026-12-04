@@ -26,7 +26,7 @@ export default defineConfig({
     outDir: resolve("dist-web"),
     emptyOutDir: true,
     target: "es2020",
-    rollupOptions: { input: { index: resolve("web/index.html"), admin: resolve("web/admin.html") } },
+    rollupOptions: { input: { index: resolve("web/index.html"), admin: resolve("web/admin.html"), download: resolve("web/download.html") } },
   },
   server: { port: 5175, strictPort: true },
 });

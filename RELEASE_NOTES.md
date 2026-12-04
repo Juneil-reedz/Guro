@@ -1,8 +1,11 @@
 ## E-Pandu 1.0.10
 
+- E-Pandu now runs on Linux too, as an AppImage or a Debian package, and updates itself there like on Windows.
 - The student app has a new address: https://e-pandu.vercel.app. Class invitations and links from E-Pandu use it. The old address keeps working.
+- New download page for teachers: https://e-pandu.vercel.app/download
+- The sign-up screen now says plainly that every new teacher account starts with a 30-day free trial.
 
-**Download:** Choose `E-Pandu_1.0.10_x64-setup.exe` or the MSI. Existing installations can check for updates from the Account screen.
+**Download:** On Windows, choose `E-Pandu_1.0.10_x64-setup.exe` or the MSI. On Linux, choose the `.AppImage` or the `.deb`. Existing installations can check for updates from the Account screen.
 
 ## E-Pandu 1.0.9
 
