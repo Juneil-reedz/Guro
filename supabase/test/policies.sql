@@ -396,3 +396,73 @@ do $$ begin if (select count(*) from public.feedback) <> 0 then raise exception 
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000ad', 'areedzgonzales@gmail.com');
 do $$ begin if (select count(*) from public.feedback) <> 1 then raise exception 'FAIL: admin can''t read feedback'; end if; end $$;
 select 'FEEDBACK CHECKS PASSED' as result;
+
+-- End-to-end encryption keys: people store only their own keys; chat keys are shared only between members of
+-- the chat, to their current public key; outsiders see nothing; leaving or new keys are noticed.
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001', 'stu1@x.com');
+insert into public.user_keys (user_id, public_key, key_id, sealed_private, salt, rounds)
+  values (auth.uid(), repeat('P', 120), 'stu1-key-aaaaaa', repeat('s', 60), repeat('t', 24), 210000);
+do $$ begin
+  begin insert into public.user_keys (user_id, public_key, key_id, sealed_private, salt, rounds)
+    values ('00000000-0000-0000-0000-000000000002', repeat('P', 120), 'forged-key-aaaa', repeat('s', 60), repeat('t', 24), 210000);
+    raise exception 'FAIL: stored keys for someone else';
+  exception when insufficient_privilege then null; end;
+end $$;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000002', 'stu2@x.com');
+insert into public.user_keys (user_id, public_key, key_id, sealed_private, salt, rounds)
+  values (auth.uid(), repeat('Q', 120), 'stu2-key-aaaaaa', repeat('s', 60), repeat('t', 24), 210000);
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000b', 'teacher@b.com');
+insert into public.user_keys (user_id, public_key, key_id, sealed_private, salt, rounds)
+  values (auth.uid(), repeat('R', 120), 'tchb-key-aaaaaa', repeat('s', 60), repeat('t', 24), 210000);
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001', 'stu1@x.com');
+do $$ begin
+  if (select count(*) from public.chat_key_state('c:10000000-0000-0000-0000-0000000000b1')) <> 3 then raise exception 'FAIL: class chat should have 3 members'; end if;
+  if (select max(current_version) from public.chat_key_state('c:10000000-0000-0000-0000-0000000000b1')) <> 0 then raise exception 'FAIL: new chat has a key version'; end if;
+  if (select count(*) from public.chat_key_state('p:20000000-0000-0000-0000-0000000000b1')) <> 2 then raise exception 'FAIL: private chat should have the student and teacher'; end if;
+  begin perform public.chat_key_state('p:20000000-0000-0000-0000-0000000000b2'); raise exception 'FAIL: student saw a classmate''s private chat';
+  exception when raise_exception then if sqlerrm like 'FAIL%' then raise; end if; end;
+end $$;
+insert into public.chat_keys (conv, version, user_id, key_id, sealed) values
+  ('c:10000000-0000-0000-0000-0000000000b1', 1, '00000000-0000-0000-0000-000000000001', 'stu1-key-aaaaaa', repeat('a', 60)),
+  ('c:10000000-0000-0000-0000-0000000000b1', 1, '00000000-0000-0000-0000-000000000002', 'stu2-key-aaaaaa', repeat('b', 60)),
+  ('c:10000000-0000-0000-0000-0000000000b1', 1, '00000000-0000-0000-0000-00000000000b', 'tchb-key-aaaaaa', repeat('c', 60));
+do $$ begin
+  begin insert into public.chat_keys (conv, version, user_id, key_id, sealed) values ('c:10000000-0000-0000-0000-0000000000b1', 1, '00000000-0000-0000-0000-00000000000a', 'any-key-aaaaaaa', repeat('d', 60));
+    raise exception 'FAIL: chat key shared with someone outside the class';
+  exception when insufficient_privilege then null; end;
+  begin insert into public.chat_keys (conv, version, user_id, key_id, sealed) values ('c:10000000-0000-0000-0000-0000000000b1', 2, '00000000-0000-0000-0000-000000000002', 'wrong-key-aaaaa', repeat('d', 60));
+    raise exception 'FAIL: chat key sealed to a key that isn''t the member''s';
+  exception when insufficient_privilege then null; end;
+  begin insert into public.chat_keys (conv, version, user_id, key_id, sealed) values ('p:20000000-0000-0000-0000-0000000000b2', 1, '00000000-0000-0000-0000-000000000002', 'stu2-key-aaaaaa', repeat('d', 60));
+    raise exception 'FAIL: student added a key to a classmate''s private chat';
+  exception when insufficient_privilege then null; end;
+  delete from public.chat_keys;
+  update public.chat_keys set sealed = repeat('z', 60);
+  if (select count(*) from public.chat_keys where sealed like 'a%') <> 1 then raise exception 'FAIL: a sealed key was changed or removed'; end if;
+  if (select count(*) from public.chat_keys) <> 1 then raise exception 'FAIL: student sees others'' sealed keys'; end if;
+  if exists (select 1 from public.chat_key_state('c:10000000-0000-0000-0000-0000000000b1') where not has_current) then raise exception 'FAIL: everyone should have version 1'; end if;
+  if exists (select 1 from public.my_chat_key_todo()) then raise exception 'FAIL: nothing should need sharing'; end if;
+end $$;
+-- Someone outside the class sees nothing.
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a', 'teacher@a.com');
+do $$ begin
+  if (select count(*) from public.chat_keys) + (select count(*) from public.user_keys) <> 0 then raise exception 'FAIL: outsider sees keys'; end if;
+  begin perform public.chat_key_state('c:10000000-0000-0000-0000-0000000000b1'); raise exception 'FAIL: outsider read a chat''s key state';
+  exception when raise_exception then if sqlerrm like 'FAIL%' then raise; end if; end;
+end $$;
+-- The teacher sets up encryption again on a new computer: their copy must be shared again.
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000b', 'teacher@b.com');
+update public.user_keys set key_id = 'tchb-key-bbbbbb', public_key = repeat('S', 120) where user_id = auth.uid();
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001', 'stu1@x.com');
+do $$ begin
+  if not exists (select 1 from public.my_chat_key_todo() where conv = 'c:10000000-0000-0000-0000-0000000000b1') then raise exception 'FAIL: new teacher key not noticed'; end if;
+end $$;
+-- A student leaves the class: the next message must use a new key version.
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000b', 'teacher@b.com');
+update public.roster set removed = true where id = '20000000-0000-0000-0000-0000000000b2';
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001', 'stu1@x.com');
+do $$ begin
+  if not exists (select 1 from public.chat_key_state('c:10000000-0000-0000-0000-0000000000b1') where not is_member and user_id = '00000000-0000-0000-0000-000000000002')
+    then raise exception 'FAIL: a member who left still looks current'; end if;
+end $$;
+select 'ENCRYPTION KEY CHECKS PASSED' as result;

@@ -5,6 +5,7 @@ import "@fontsource/lexend/700.css";
 import "./styles.css";
 import { $, esc, icon, notify, fail, busy, flag, loading, openM, closeM, confirmBox, uid, val, sleep, todayISO, fmtDate, errText, hm } from "./ui.js";
 import { call, load, save, saveMany, remove, all, byId, ofClass, kv, kvSet, isDesktop, openPath, openUrl, D } from "./db.js";
+import { E2EE, e2eeSetup, e2eeRecover } from "./cloud.js";
 import { sb, SYNC, syncNow, signIn, signUp, signOut, resetPassword, resendConfirmation, disconnectStudent, approveStudents, changePassword, accountActive, trialActive, cardTrial, daysLeft, updateProfile, sendFeedback, fileUrl, downloadTo, polarBilling, classShared, deleteSharedClass } from "./cloud.js";
 import { defaultComps, DEFAULT_TRANS, TERMS, PERIOD_SETS, termsOf, lastTerm, periodWeights, termPct, transmute, compPct, finalPct, attendanceOf, atRisk, passing, snapshot } from "./grades.js";
 import * as V from "./views.js";
@@ -100,6 +101,12 @@ function paintCrowns(root) {
 
 new MutationObserver(() => paintCrowns($("sheet"))).observe($("sheet"), { childList: true });
 
+const pinFields = () => `<div class="form" style="margin-top:12px"><label>Chat PIN<input id="pin1" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password" placeholder="6 digits"></label><label>Type it again<input id="pin2" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password" placeholder="6 digits"></label></div>`;
+function e2eeModal(startOver = false) {
+  if (E2EE.state === "recover" && !startOver) return openM(`<h2>Unlock your messages</h2><p class="mute">Enter the 6-digit PIN you chose when you turned on encrypted chat. You only need it once on each computer.</p><div class="form" style="margin-top:12px"><label>Chat PIN<input id="pin" type="password" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="6 digits"></label></div><div class="row between" style="margin-top:14px"><button class="linkbtn" data-act="e2eelost">Forgot your PIN?</button><button class="btn pri" data-act="e2eeunlock">Unlock</button></div>`, true);
+  if (E2EE.state === "setup" || startOver) return openM(`<h2>${startOver ? "Choose a new chat PIN" : "Turn on encrypted chat"}</h2>${startOver ? '<p class="mute">Messages sent to you before now stay locked on every computer and phone. Messages already on this computer stay readable here. New messages work normally.</p>' : "<p>Your messages are encrypted on this computer before they're sent, so only you and the students in each chat can read them: not E-Pandu, not your school.</p>"}<p class="mute" style="margin-top:8px">Choose a 6-digit PIN. You need it to read your messages on another computer, or after signing out. Avoid easy ones like your birthday or 123456.</p>${pinFields()}<div class="row" style="margin-top:14px"><button class="btn pri" data-act="e2eesetup">${startOver ? "Start over with this PIN" : "Turn on encrypted chat"}</button><button class="btn" data-act="close">Later</button></div>`, true);
+  return notify("err", "Encrypted chat isn't available right now", "Check your internet connection, then try again.");
+}
 function requireSubscription() {
   if (accountActive()) return true;
   openM(`<h2>Unlock student features</h2><p>Your free trial has ended. Subscribe to share classes, publish grades and materials, accept assignments, and message students again. It's ₱${PRICE_MONTHLY}/month, and you can cancel any time. Your gradebooks, attendance and reports stay free in Basic.</p><div class="row"><button class="btn pri" data-act="subscribe">Subscribe · ₱${PRICE_MONTHLY}/month</button><button class="btn" data-act="close">Keep using Basic</button></div>`, true);
@@ -345,6 +352,7 @@ async function action(act, t, d, e) {
       return openM(`<div class="row between"><h2>Forward to…</h2><button class="btn sm" data-act="close">Close</button></div><div class="quote static"><span>${esc(m.body)}</span></div><input id="fwdq" placeholder="Search a class or student" autocomplete="off"><div class="fwdlist">${targets.map((x) => `<button class="thread" data-act="tfwdto" data-id="${m.id}" data-key="${x.key}" data-s="${esc((x.label + " " + x.c.code).toLowerCase())}"><div class="stu" style="--c:${x.c.color}"><div class="av">${x.key.endsWith("|") ? "👥" : esc(x.label.split(" ").map((w) => w[0]).join("").slice(0, 2))}</div></div><div><b>${esc(x.label)}</b><small>${esc(x.c.code)} · ${esc(x.c.title)}</small></div></button>`).join("")}</div>`, true);
     }
     case "tfwdto": {
+      if (E2EE.state && E2EE.state !== "ready") return e2eeModal();
       const m = byId("messages", d.id), [cid, sid] = d.key.split("|"), acc = kv("account") || {};
       await save("messages", { id: uid(), classId: cid, studentId: sid || null, body: m.body, fromTeacher: true, senderName: acc.name || "Teacher", createdAt: new Date().toISOString(), read: true, forwarded: true });
       closeM(); S.msg.key = d.key; await render(true); await syncNow(); await render(true);
@@ -539,6 +547,8 @@ async function action(act, t, d, e) {
     case "send": {
       const body = val("msgin");
       if (!body) return;
+      if (E2EE.state && E2EE.state !== "ready") return e2eeModal();
+      if (body.length > 4000) return notify("err", "That message is too long", "Keep it under 4,000 characters, or send it in parts.");
       if (S.msg.edit) {
         const m = byId("messages", S.msg.edit); S.msg.edit = null;
         if (m && m.body !== body) await save("messages", { ...m, body, editedAt: new Date().toISOString(), editPending: !!m.remote });
@@ -555,6 +565,23 @@ async function action(act, t, d, e) {
       if (SYNC.state !== "ok") notify("info", "Message saved", "It's sent when you're back online.", 3000);
       return;
     }
+
+    /* ---------- encrypted chat ---------- */
+    case "e2ee": return e2eeModal();
+    case "e2eesetup": {
+      const a = val("pin1"), b = val("pin2");
+      if (!/^\d{6}$/.test(a)) return flag("pin1", "Use exactly 6 digits for your PIN");
+      if (a !== b) return flag("pin2", "The two PINs don't match");
+      if (/^(\d)\1{5}$/.test(a) || "0123456789".includes(a) || "9876543210".includes(a)) return flag("pin1", "Choose a harder PIN: avoid repeated or consecutive digits like 111111 or 123456");
+      return busy(t, "Turning on", async () => {
+        await e2eeSetup(a); closeM(); await syncNow(); await render(true);
+        notify("ok", "Encrypted chat is on", "Remember your PIN. You need it on another computer or after signing out.");
+      });
+    }
+    case "e2eeunlock": return busy(t, "Unlocking", async () => {
+      await e2eeRecover(val("pin")); closeM(); await syncNow(); await render(true); notify("ok", "Messages unlocked");
+    });
+    case "e2eelost": return e2eeModal(true);
 
     /* ---------- tasks ---------- */
     case "addtask": return openM(V.taskForm(null), true);

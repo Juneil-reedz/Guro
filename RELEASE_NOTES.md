@@ -1,3 +1,14 @@
+## E-Pandu 1.0.9
+
+- Every chat is end-to-end encrypted: private chats with students, class chats and student group chats. Messages are encrypted on the sender's device, so only the people in a chat can read them.
+- Teachers and students turn it on once with a 6-digit chat PIN, and enter it again on a new computer or phone, or after signing out.
+- Phone notifications for encrypted messages say "New message" without showing the text.
+- Students can start group chats in a class and invite classmates with a link. Only classmates can join, and the teacher can't see group chats.
+- The administrator page can search and filter teachers, give a fresh free trial, move a teacher to Basic and keep notes.
+- Security fixes for the database: nothing can be called without signing in.
+
+**Download:** Choose `E-Pandu_1.0.9_x64-setup.exe` or the MSI. Existing installations can check for updates from the Account screen.
+
 ## E-Pandu 1.0.8
 
 - E-Pandu brings Basic and subscribed classroom tools into one desktop app. Crowns show which student features require a subscription.
@@ -7,5 +18,3 @@
 - Archived classes can be permanently deleted after exporting reports or making a backup.
 - Student materials and queued submissions remain available after an offline reload.
 - Students can save lesson files for offline access and queue assignment files for delivery when they reconnect.
-
-**Download:** Choose `E-Pandu_1.0.8_x64-setup.exe` or the MSI. Existing installations can check for updates from the Account screen.

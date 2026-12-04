@@ -36,7 +36,7 @@ jobs:
           workspaces: src-tauri
       - run: npm ci
       - name: Test billing and reminders
-        run: node --test tests/polar-checkout.test.mjs tests/polar-webhook.test.mjs tests/trial-reminders.test.mjs
+        run: node --test tests/e2ee.test.mjs tests/e2ee-pin.test.mjs tests/polar-checkout.test.mjs tests/polar-webhook.test.mjs tests/trial-reminders.test.mjs
       - name: Build the Store executable
         run: npm run tauri build -- --no-bundle
       - name: Package MSIX

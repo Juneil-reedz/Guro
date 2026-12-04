@@ -10,6 +10,24 @@ const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
 const jwt = `${b64({ alg: "HS256", typ: "JWT" })}.${b64({ sub: "u1", email: "bea@x.com", exp: Math.floor(Date.now() / 1000) + 3600, role: "authenticated" })}.sig`;
 const user = { id: "u1", email: "bea@x.com", aud: "authenticated", role: "authenticated" };
 const C = "c1", R = "r1";
+// End-to-end encryption: keys and sealed chat keys the browser stores, and who is in each chat.
+let userKeys = [], chatKeys = [], pinGuard = null;
+const convMembers = (conv) => (conv.startsWith("g:") ? ["u1", "u2"] : ["u1", "t1"]);
+const keyState = (conv) => {
+  const v = Math.max(0, ...chatKeys.filter((k) => k.conv === conv).map((k) => k.version));
+  return convMembers(conv).map((uid) => { const uk = userKeys.find((k) => k.user_id === uid); return { user_id: uid, public_key: uk?.public_key || null, key_id: uk?.key_id || null, current_version: v, has_current: !!uk && chatKeys.some((k) => k.conv === conv && k.version === v && k.user_id === uid && k.key_id === uk.key_id), is_member: true }; });
+};
+const eqv = (u, col) => u.searchParams.get(col)?.replace(/^eq\./, "");
+// The server's PIN guard (api/e2ee-pin.js), in miniature: a part for the right PIN only.
+const { createHmac } = await import("node:crypto");
+const pinMac = (label, part) => createHmac("sha256", "test-pepper").update(`${label}|u1|${part}`).digest("base64");
+await p.route("**/api/e2ee-pin", async (route) => {
+  const { action, p: part } = JSON.parse(route.request().postData());
+  const json = (body, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+  if (action === "setup") { pinGuard = pinMac("verify", part); return json({ s: pinMac("unlock", part) }); }
+  if (pinGuard !== pinMac("verify", part)) return json({ error: "That PIN is wrong. 9 tries left." }, 403);
+  return json({ s: pinMac("unlock", part) });
+});
 // Group chats: one the student will create, and one a classmate invites her to with a link.
 let groups = [], gmsgs = [], invited = { id: "g2", class_id: C, name: "Review buddies", owner: "u2", invite_token: "tok-review", created_at: new Date(Date.now() - 86400e3).toISOString() };
 let joined = false, paused = false, subs = [], msgs = [{ id: "m1", class_id: C, roster_id: R, sender: "t1", sender_name: "Prof. Santos", from_teacher: true, body: "Hi Bea, please see me after class.", created_at: new Date(Date.now() - 3600e3).toISOString() }];
@@ -21,6 +39,16 @@ await p.route("**/*supabase.co/**", async (route) => {
   if (path.includes("/auth/v1/logout")) return route.fulfill({ status: 204 });
   if (path.endsWith("/rpc/join_class")) { const body = JSON.parse(route.request().postData()); if (body.p_student_no !== "2026-001") return json({ message: "Your student number is not on this class list yet. Ask your teacher to add you." }, 400); joined = true; return json({ class_id: C, code: "IT 213", title: "Data Structures", section: "BSIT 2B", name: "Bea Bautista", approved: true }); }
   if (path.endsWith("/rpc/my_pending")) return json([]);
+  if (path.endsWith("/rest/v1/user_keys")) {
+    if (m === "POST") { const body = JSON.parse(route.request().postData()); const rows = [].concat(body); userKeys = userKeys.filter((k) => !rows.some((r) => r.user_id === k.user_id)).concat(rows); return json(rows, 201); }
+    return json(userKeys.filter((k) => k.user_id === eqv(u, "user_id")));
+  }
+  if (path.endsWith("/rest/v1/chat_keys")) {
+    if (m === "POST") { for (const r of [].concat(JSON.parse(route.request().postData()))) if (!chatKeys.some((k) => k.conv === r.conv && k.version === r.version && k.user_id === r.user_id && k.key_id === r.key_id)) chatKeys.push(r); return json([], 201); }
+    return json(chatKeys.filter((k) => ["conv", "user_id", "key_id"].every((c) => !u.searchParams.has(c) || k[c] === eqv(u, c)) && (!u.searchParams.has("version") || String(k.version) === eqv(u, "version"))));
+  }
+  if (path.endsWith("/rpc/chat_key_state")) return json(keyState(JSON.parse(route.request().postData()).p_conv));
+  if (path.endsWith("/rpc/my_chat_key_todo")) return json([]);
   if (path.endsWith("/rest/v1/student_groups")) return json(groups);
   if (path.endsWith("/rest/v1/student_group_messages")) {
     if (m === "POST") { const body = JSON.parse(route.request().postData()); const row = { id: "gm" + (gmsgs.length + 1), sender: "u1", sender_name: "Bautista, Bea", created_at: new Date().toISOString(), ...(Array.isArray(body) ? body[0] : body) }; gmsgs.push(row); return json(row, 201); }
@@ -83,8 +111,27 @@ await p.context().setOffline(false);
 await p.getByText("Work handed in", { exact: true }).waitFor();
 if (subs[0]?.files?.[0]?.name !== "offline-lab.pdf") throw new Error("Queued work did not reach the server.");
 await p.reload();
-await step("chat", async () => { await p.click(".rtabs a >> nth=3"); await p.fill("#msgin", "Okay po Ma'am, thank you!"); await p.keyboard.press("Enter"); await p.waitForTimeout(600); });
+await step("encrypted chat: turn on with a 6-digit PIN", async () => {
+  await p.click(".rtabs a >> nth=3"); await p.getByText("Turn on encrypted chat to send messages").waitFor();
+  await p.click(".e2eebar [data-act=e2ee]");
+  await p.fill("#pin1", "12345"); await p.fill("#pin2", "12345"); await p.click("[data-act=e2eesetup]");
+  await p.waitForFunction(() => document.querySelector("#toasts")?.innerText.includes("exactly 6 digits"));
+  await p.fill("#pin1", "123456"); await p.fill("#pin2", "123456"); await p.click("[data-act=e2eesetup]");
+  await p.waitForFunction(() => document.querySelector("#toasts")?.innerText.includes("Choose a harder PIN"));
+  await p.fill("#pin1", "482915"); await p.fill("#pin2", "482916"); await p.click("[data-act=e2eesetup]");
+  await p.waitForFunction(() => document.querySelector("#toasts")?.innerText.includes("don't match"));
+  await p.fill("#pin2", "482915"); await p.click("[data-act=e2eesetup]"); await p.waitForSelector(".e2ee-note");
+  if (userKeys.length !== 1 || JSON.stringify(userKeys).includes("482915")) throw new Error("Keys not stored sealed");
+});
+await p.screenshot({ path: `${OUT}/w-10-e2ee.png` });
+await step("chat", async () => { await p.fill("#msgin", "Okay po Ma'am, thank you!"); await p.keyboard.press("Enter"); await p.waitForTimeout(600); });
 await p.screenshot({ path: `${OUT}/w-05-chat.png` });
+await step("encrypted chat: the server only gets scrambled text", async () => {
+  await p.getByText("Okay po Ma'am, thank you!").waitFor();
+  const mine = msgs.filter((x) => x.sender === "u1");
+  if (!mine.length || !mine.every((x) => x.body.startsWith("e1.")) || JSON.stringify(msgs).includes("thank you")) throw new Error("A message reached the server unencrypted");
+  if (!chatKeys.some((k) => k.conv === "p:r1" && k.user_id === "u1")) throw new Error("No chat key stored");
+});
 await step("groups: empty state", async () => { await p.click("[data-chat=groups]"); await p.getByText("Study with classmates").waitFor(); });
 await step("groups: create and get the invite link", async () => {
   await p.click("[data-act=newgroup]"); await p.fill("#g_name", "  Thesis group "); await p.click("[data-act=gcreate]");
@@ -92,7 +139,7 @@ await step("groups: create and get the invite link", async () => {
   if (!link.endsWith("#group/tok-thesis")) throw new Error("Wrong invite link: " + link);
   await p.click("[data-act=closesheet]");
 });
-await step("groups: send a message", async () => { await p.fill("#gmsgin", "Meet at 3?"); await p.keyboard.press("Enter"); await p.getByText("Meet at 3?").waitFor(); });
+await step("groups: send a message", async () => { await p.fill("#gmsgin", "Meet at 3?"); await p.keyboard.press("Enter"); await p.getByText("Meet at 3?").waitFor(); if (JSON.stringify(gmsgs).includes("Meet at 3") || !gmsgs[0].body.startsWith("e1.")) throw new Error("Group message reached the server unencrypted"); });
 await step("groups: members", async () => { await p.click("[data-act=groupmenu]"); await p.click("[data-act=gmembers]"); await p.getByText("Started the group").waitFor(); await p.waitForSelector("[data-act=gremove]"); await p.click(".sheet .x"); });
 await p.screenshot({ path: `${OUT}/w-08-group.png` });
 await step("groups: join with a classmate's link", async () => {
@@ -116,5 +163,16 @@ await p.screenshot({ path: `${OUT}/w-07-paused.png` });
 await step("class comes back after renewal", async () => { paused = false; await p.click("[data-act=refresh] >> nth=0"); await p.waitForSelector("a.ccard"); if (await p.locator(".ccard.paused").count()) throw new Error("Class still paused."); });
 await step("new version bar", async () => { await p.route("**/version.json*", (r) => r.fulfill({ status: 200, contentType: "application/json", body: '{"build":"newer"}' })); await p.evaluate(() => dispatchEvent(new Event("focus"))); await p.waitForSelector("#newver"); });
 await p.screenshot({ path: `${OUT}/w-06-dark.png` });
+await step("encrypted chat: signing in again needs the PIN", async () => {
+  await p.click(".tabbar a >> nth=2"); await p.click("[data-act=signout]"); await p.waitForSelector("#a_email");
+  await p.click("[data-mode=in]"); await p.fill("#a_email", "bea@x.com"); await p.fill("#a_pw", "password123"); await p.click("#abtn"); await p.waitForSelector("a.ccard");
+  await p.evaluate(() => { location.hash = "class/c1/chat"; }); await p.click("[data-chat=teacher]");
+  await p.getByText("Unlock your messages on this device").waitFor();
+  if (await p.getByText("Okay po Ma'am, thank you!").count()) throw new Error("Message readable before unlocking");
+  await p.click(".e2eebar [data-act=e2ee]"); await p.fill("#pin", "111111"); await p.click("[data-act=e2eeunlock]");
+  await p.waitForFunction(() => document.querySelector("#toasts")?.innerText.includes("PIN is wrong"));
+  await p.fill("#pin", "482915"); await p.click("[data-act=e2eeunlock]");
+  await p.getByText("Okay po Ma'am, thank you!").waitFor();
+});
 console.log(errs.length ? "ERRORS:\n" + errs.join("\n") : "no page errors");
 await b.close();

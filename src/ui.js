@@ -8,6 +8,7 @@ export const val = (id) => ($(id)?.value ?? "").trim();
 export const errText = (e) => (typeof e === "string" ? e : e?.message || e?.error_description || "Something went wrong. Please try again.");
 
 export const I = {
+  lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
   crown: '<path d="m3 7 4 4 5-6 5 6 4-4-2 11H5L3 7Z"/><path d="M6 21h12"/>',
   video: '<rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3"/>',
   cam: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',

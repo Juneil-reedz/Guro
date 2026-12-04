@@ -8,6 +8,7 @@
 import webpush from "web-push";
 import { createClient } from "@supabase/supabase-js";
 import { SUPABASE_URL, VAPID_PUBLIC, FEEDBACK_EMAIL } from "../src/shared/config.js";
+import { isEncrypted } from "../src/shared/e2ee.js";
 
 const cut = (s, n = 120) => { s = String(s || "").replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
 
@@ -57,7 +58,7 @@ async function build(sb, b) {
     if (m.roster_id) { if (m.from_teacher) { const { data: r } = await sb.from("roster").select("student_user, approved").eq("id", m.roster_id).single(); if (r?.approved && r.student_user) users = [r.student_user]; } }
     else users = await students(m.class_id, m.sender);
     const who = m.from_teacher ? c.teacher_name || "Your teacher" : m.sender_name || "A classmate";
-    return { key: "message:" + m.id, users, title: m.roster_id ? who : `${who} · ${c.code} class chat`, body: cut(m.body), url: `/#class/${c.id}/chat`, tag: `chat-${c.id}-${m.roster_id || "class"}` };
+    return { key: "message:" + m.id, users, title: m.roster_id ? who : `${who} · ${c.code} class chat`, body: isEncrypted(m.body) ? "New message" : cut(m.body), url: `/#class/${c.id}/chat`, tag: `chat-${c.id}-${m.roster_id || "class"}` };
   }
   if (b.type === "post") {
     const { data: p } = await sb.from("posts").select("*").eq("id", b.id).single();

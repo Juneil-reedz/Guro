@@ -352,7 +352,7 @@ begin
   new.reply_name := ''; new.reply_body := '';
   if new.reply_to is not null then
     select case when m.from_teacher then coalesce(nullif(c.teacher_name, ''), m.sender_name) else m.sender_name end,
-           case when m.deleted then 'Message deleted' else left(m.body, 200) end
+           case when m.deleted then 'Message deleted' when m.body like 'e1.%' then m.body else left(m.body, 200) end
       into new.reply_name, new.reply_body
       from public.messages m join public.classes c on c.id = m.class_id
       where m.id = new.reply_to and m.class_id = new.class_id
@@ -895,6 +895,142 @@ end $$;
 
 grant execute on function public.ensure_teacher(text, text), public.join_class(text, text), public.my_pending(), public.my_paused_classes(), public.teacher_student_photos(timestamptz), public.class_photos(uuid), public.save_push_sub(text, text, text), public.admin_teachers(),
   public.admin_set_plan(uuid, text, int, text), public.admin_set_complimentary(uuid, boolean, text), public.admin_set_note(uuid, text), private.teacher_active(uuid), private.is_admin() to authenticated;
+
+-- ---------- end-to-end encrypted chat ----------
+-- Messages in every chat are encrypted on the sender's device and only decrypted on members' devices, so the
+-- database holds scrambled text it can't read. Each person's public key is kept here, with their private key
+-- sealed by a key that needs their 6-digit PIN and a secret kept outside the database (api/e2ee-pin.js). Each chat has its own key, stored once per member, sealed to that
+-- member's public key. See src/shared/e2ee.js.
+create table if not exists public.user_keys (
+  user_id uuid primary key references auth.users (id) on delete cascade,
+  public_key text not null check (length(public_key) between 80 and 400),
+  key_id text not null check (length(key_id) between 10 and 64),
+  sealed_private text not null check (length(sealed_private) between 40 and 2000),
+  salt text not null check (length(salt) between 16 and 64),
+  rounds int not null check (rounds >= 100000),
+  updated_at timestamptz not null default now()
+);
+create table if not exists public.chat_keys (
+  conv text not null check (conv ~ '^[pcg]:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'),
+  version int not null check (version between 1 and 1000000),
+  user_id uuid not null references auth.users (id) on delete cascade,
+  key_id text not null,
+  sealed text not null check (length(sealed) between 40 and 2000),
+  created_by uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (conv, version, user_id, key_id)
+);
+create index if not exists chat_keys_user_idx on public.chat_keys (user_id, key_id);
+-- The check for each person's encrypted-chat PIN and the count of wrong tries. Only the server (api/e2ee-pin.js)
+-- reads or changes it; the check is useless without a secret that lives outside the database.
+create table if not exists public.pin_guards (
+  user_id uuid primary key references auth.users (id) on delete cascade,
+  verifier text not null,
+  attempts int not null default 0,
+  locked_until timestamptz,
+  updated_at timestamptz not null default now()
+);
+alter table public.pin_guards enable row level security;
+drop policy if exists "server only" on public.pin_guards;
+create policy "server only" on public.pin_guards for all using (false) with check (false);
+alter table public.user_keys enable row level security;
+alter table public.chat_keys enable row level security;
+
+-- Who is in a chat: "p:<roster id>" is a teacher and one student, "c:<class id>" the whole class,
+-- "g:<group id>" a student group chat. Only approved students who are still in the class count.
+create or replace function private.conv_members(p_conv text) returns table (member uuid)
+language plpgsql stable security definer set search_path = public as $$
+#variable_conflict use_column
+declare kind text := left(coalesce(p_conv, ''), 1); target uuid;
+begin
+  begin target := substr(p_conv, 3)::uuid; exception when others then return; end;
+  if kind = 'p' then
+    return query select r.student_user from public.roster r where r.id = target and r.approved and not r.removed and r.student_user is not null
+      union select k.teacher_id from public.roster r join public.classes k on k.id = r.class_id where r.id = target;
+  elsif kind = 'c' then
+    return query select k.teacher_id from public.classes k where k.id = target
+      union select r.student_user from public.roster r where r.class_id = target and r.approved and not r.removed and r.student_user is not null;
+  elsif kind = 'g' then
+    return query select m.user_id from public.student_group_members m join public.student_groups g on g.id = m.group_id
+      join public.roster r on r.class_id = g.class_id and r.student_user = m.user_id and r.approved and not r.removed
+      where m.group_id = target;
+  end if;
+end $$;
+create or replace function private.conv_member(p_conv text, p_user uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from private.conv_members(p_conv) x where x.member = p_user);
+$$;
+create or replace function private.key_is_current(p_user uuid, p_key_id text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.user_keys k where k.user_id = p_user and k.key_id = p_key_id);
+$$;
+
+drop policy if exists "own keys read" on public.user_keys;
+create policy "own keys read" on public.user_keys for select using (user_id = (select auth.uid()));
+drop policy if exists "own keys add" on public.user_keys;
+create policy "own keys add" on public.user_keys for insert with check (user_id = (select auth.uid()));
+drop policy if exists "own keys replace" on public.user_keys;
+create policy "own keys replace" on public.user_keys for update using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+drop policy if exists "own chat keys read" on public.chat_keys;
+create policy "own chat keys read" on public.chat_keys for select using (user_id = (select auth.uid()));
+-- A member can seal a chat key for another member, to that member's current public key. Nobody can change or
+-- remove a sealed key once it's stored.
+drop policy if exists "members share chat keys" on public.chat_keys;
+create policy "members share chat keys" on public.chat_keys for insert with check (
+  created_by = (select auth.uid()) and private.conv_member(conv, (select auth.uid()))
+  and private.conv_member(conv, user_id) and private.key_is_current(user_id, key_id));
+
+-- What a member needs to send in a chat: everyone in it with their public key, the newest key version, who
+-- already has it, and anyone who still has it but has left (then the sender makes a new version).
+create or replace function public.chat_key_state(p_conv text)
+returns table (user_id uuid, public_key text, key_id text, current_version int, has_current boolean, is_member boolean)
+language plpgsql stable security definer set search_path = public as $$
+#variable_conflict use_column
+declare v int;
+begin
+  if not private.conv_member(p_conv, auth.uid()) then raise exception 'You''re not in this chat.'; end if;
+  select coalesce(max(ck.version), 0) into v from public.chat_keys ck where ck.conv = p_conv;
+  return query
+    select m.member, uk.public_key, uk.key_id, v,
+      exists (select 1 from public.chat_keys ck where ck.conv = p_conv and ck.version = v and ck.user_id = m.member and ck.key_id = uk.key_id),
+      true
+    from private.conv_members(p_conv) m left join public.user_keys uk on uk.user_id = m.member
+    union all
+    select distinct ck.user_id, null::text, null::text, v, true, false from public.chat_keys ck
+    where ck.conv = p_conv and ck.version = v and not exists (select 1 from private.conv_members(p_conv) m where m.member = ck.user_id);
+end $$;
+
+-- Chats this person can help with: they hold the newest key and someone in the chat with a public key doesn't.
+-- The teacher app runs this on every sync, so new students get the keys without waiting.
+create or replace function public.my_chat_key_todo() returns table (conv text)
+language sql stable security definer set search_path = public as $$
+  with mine as (
+    select 'c:' || k.id as conv from public.classes k where k.teacher_id = auth.uid() and not k.archived
+    union select 'p:' || r.id from public.roster r join public.classes k on k.id = r.class_id
+      where k.teacher_id = auth.uid() and not k.archived and r.student_user is not null and r.approved and not r.removed
+    union select 'c:' || r.class_id from public.roster r where r.student_user = auth.uid() and r.approved and not r.removed
+    union select 'p:' || r.id from public.roster r where r.student_user = auth.uid() and r.approved and not r.removed
+    union select 'g:' || m.group_id from public.student_group_members m where m.user_id = auth.uid()
+  ), cur as (select x.conv, (select max(ck.version) from public.chat_keys ck where ck.conv = x.conv) as v from mine x)
+  select cur.conv from cur
+  where cur.v is not null
+    and exists (select 1 from public.chat_keys ck join public.user_keys me on me.user_id = ck.user_id and me.key_id = ck.key_id
+                where ck.conv = cur.conv and ck.version = cur.v and ck.user_id = auth.uid())
+    and exists (select 1 from private.conv_members(cur.conv) m join public.user_keys uk on uk.user_id = m.member
+                where not exists (select 1 from public.chat_keys ck where ck.conv = cur.conv and ck.version = cur.v
+                                  and ck.user_id = m.member and ck.key_id = uk.key_id))
+  limit 200;
+$$;
+grant execute on function public.chat_key_state(text), public.my_chat_key_todo() to authenticated;
+
+-- Encrypted text is longer than what was typed, so the database allows more; the apps still limit what people type.
+-- A reply keeps the whole encrypted original, since a cut-off piece of it couldn't be decrypted.
+do $$ begin
+  alter table public.messages drop constraint if exists messages_body_check;
+  alter table public.messages add constraint messages_body_check check (length(body) between 1 and 24000);
+  alter table public.student_group_messages drop constraint if exists student_group_messages_body_check;
+  alter table public.student_group_messages add constraint student_group_messages_body_check check (length(body) between 1 and 12000);
+end $$;
 
 -- ---------- who can call database functions ----------
 -- Nothing in E-Pandu calls the database before signing in, so no function is open to signed-out visitors.

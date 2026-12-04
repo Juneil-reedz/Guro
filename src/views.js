@@ -3,7 +3,7 @@
 import { esc, icon, hm, mins, days1, dayName, fmtDate, fmtTime, ago, bytes, todayISO, DAYS } from "./ui.js";
 import { all, byId, ofClass, kv } from "./db.js";
 import { compPct, termPct, transmute, passing, missingCount, attendanceOf, atRisk, finalPct, TERMS, DEFAULT_TRANS, PERIOD_SETS, termsOf, lastTerm, periodWeights } from "./grades.js";
-import { accountActive, cardTrial, trialActive, daysLeft, SYNC, classShared } from "./cloud.js";
+import { accountActive, cardTrial, trialActive, daysLeft, SYNC, classShared, E2EE } from "./cloud.js";
 import { STUDENT_SITE, PRICE_MONTHLY } from "./shared/config.js";
 
 export const MARK = `<svg viewBox="0 0 32 32" fill="none" stroke="#1e3d36" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8c4-2 8-2 12 1 4-3 8-3 12-1v17c-4-2-8-2-12 1-4-3-8-3-12-1z"/><path d="M16 9v17"/></svg>`;
@@ -308,9 +308,18 @@ function tMsg(m, th) {
   const st = !m.fromTeacher && m.studentId ? byId("students", m.studentId) : null;
   const who = m.fromTeacher ? null : st || students(m.classId).find((x) => x.userId && x.userId === m.sender) || { first: (m.senderName || "?").split(" ")[0], last: (m.senderName || "").split(" ").slice(1).join(" ") };
   return `<div class="mrow ${m.fromTeacher ? "me" : ""} ${m.deleted ? "gone" : ""}" data-mid="${m.id}"><span class="swipe-ic">${icon("reply")}</span><div class="av mav">${m.fromTeacher ? myFace() : face(who)}</div>
-    <div class="bub ${m.fromTeacher ? "me" : "them"}">${!m.fromTeacher && !th.s ? `<div class="who">${esc(m.senderName)}</div>` : ""}${m.forwarded && !m.deleted ? `<div class="fwd">${icon("forward")} Forwarded</div>` : ""}${quote}${m.deleted ? `<i class="gonetext">${m.fromTeacher ? "You deleted this message" : "This message was deleted"}</i>` : esc(m.body)}<small>${fmtDate(m.createdAt, { month: "short", day: "numeric" })} ${fmtTime(m.createdAt)}${m.editedAt && !m.deleted ? " · edited" : ""}${m._dirty && !m.remote ? " · sending…" : ""}</small></div>
-    ${m.deleted ? "" : `<button class="dots" data-act="tmsgmenu" data-id="${m.id}" title="Message options">${icon("more")}</button>`}</div>`;
+    <div class="bub ${m.fromTeacher ? "me" : "them"}">${!m.fromTeacher && !th.s ? `<div class="who">${esc(m.senderName)}</div>` : ""}${m.forwarded && !m.deleted ? `<div class="fwd">${icon("forward")} Forwarded</div>` : ""}${quote}${m.deleted ? `<i class="gonetext">${m.fromTeacher ? "You deleted this message" : "This message was deleted"}</i>` : m.locked ? `<i class="gonetext">${icon("lock")} Can't be shown on this computer yet</i>` : esc(m.body)}<small>${fmtDate(m.createdAt, { month: "short", day: "numeric" })} ${fmtTime(m.createdAt)}${m.editedAt && !m.deleted ? " · edited" : ""}${m._dirty && !m.remote ? " · sending…" : ""}</small></div>
+    ${m.deleted || m.locked ? "" : `<button class="dots" data-act="tmsgmenu" data-id="${m.id}" title="Message options">${icon("more")}</button>`}</div>`;
   void st;
+}
+// Encrypted chat: a short note when it's on, or what to do when this computer can't read or send messages yet.
+export function e2eeLine() {
+  if (E2EE.state === "ready") return `<p class="e2ee-note">${icon("lock")} Messages are end-to-end encrypted. Only the people in this chat can read them.</p>`;
+  if (!E2EE.state) return "";
+  const [title, text, btn] = E2EE.state === "recover" ? ["Unlock your messages on this computer", "Enter your 6-digit chat PIN.", "Unlock"]
+    : E2EE.state === "setup" ? ["Turn on encrypted chat to send messages", "Only you and your students will be able to read your chats. Messages you write wait on this computer until then.", "Turn on"]
+    : ["Encrypted chat isn't available right now", "Check your internet connection, then choose Check for new messages.", ""];
+  return `<div class="e2eebar">${icon("lock")}<div><b>${title}</b><span>${text}</span></div>${btn ? `<button class="btn sm pri" data-act="e2ee">${btn}</button>` : ""}</div>`;
 }
 export function messages() {
   const ts = threads();
@@ -319,7 +328,7 @@ export function messages() {
   const th = ts.find((t) => t.key === S.msg.key);
   return head("Messages", "Private messages from students, and each class group chat.", `<button class="btn sm" data-act="sync">${icon("sync")} Check for new messages</button>`) + `<div class="card chat"><div class="threads"><div class="tsearch">${icon("search")}<input id="thq" type="search" placeholder="Search chats" autocomplete="off" value="${esc(S.msg.q || "")}"></div>${ts.filter((t) => !S.msg.q || `${t.s ? `${t.s.first} ${t.s.last}` : t.c.code + " class chat"} ${t.c.code} ${t.c.section} ${t.msgs.map((m) => m.body).join(" ")}`.toLowerCase().includes(S.msg.q.toLowerCase())).map((t) => `<div class="thread ${t.key === th?.key ? "on" : ""}" data-th="${t.key}"><div class="stu" style="--c:${t.c.color}"><div class="av">${t.s ? face(t.s) : "👥"}</div></div><div><b>${t.s ? esc(`${t.s.first} ${t.s.last}`) : esc(t.c.code + " · " + t.c.section + " class chat")}</b><small>${t.last ? esc((t.last.fromTeacher ? "You: " : t.s ? "" : (t.last.senderName || "") + ": ") + (t.last.deleted ? "Message deleted" : t.last.body)) : "No messages yet"}</small></div>${t.unread ? `<span class="badge">${t.unread}</span>` : ""}</div>`).join("")}</div>
   <div class="convo">${th ? `<div class="ch"><div><b>${th.s ? esc(`${th.s.first} ${th.s.last}`) : esc(th.c.code + " · " + th.c.section + " class chat")}</b><div class="small mute">${esc(th.c.code)} · ${esc(th.c.section)}${th.s ? "" : " · " + students(th.c.id).filter((s) => s.joined).length + " students on the app"}</div></div><div class="row"><a class="btn sm" href="#class-${th.c.id}">Open class</a><button class="dots big" data-act="tchatmenu" title="Chat options">${icon("more")}</button></div></div>
-   <div class="msgs" id="msgs">${th.msgs.map((m) => tMsg(m, th)).join("") || '<p class="mute" style="margin:auto">No messages yet.</p>'}</div>
+   ${e2eeLine()}<div class="msgs" id="msgs">${th.msgs.map((m) => tMsg(m, th)).join("") || '<p class="mute" style="margin:auto">No messages yet.</p>'}</div>
    <div class="composer tcomp">${S.msg.edit ? `<div class="replybar edit"><div><b>Editing your message</b></div><button class="x" data-act="cancelcompose" title="Cancel">×</button></div>` : S.msg.reply ? `<div class="replybar"><div><b>Replying to ${esc(tWho(S.msg.reply, th))}</b><span>${esc(S.msg.reply.body)}</span></div><button class="x" data-act="cancelcompose" title="Cancel reply">×</button></div>` : ""}<div class="crow"><input id="msgin" placeholder="${S.msg.edit ? "Edit your message" : "Write a message"}" autocomplete="off" value="${S.msg.edit ? esc(byId("messages", S.msg.edit)?.body || "") : ""}"><button class="btn pri" data-act="send">${S.msg.edit ? "Save" : "Send"}</button></div></div>` : ""}</div></div>
   <p class="note">E-Pandu checks for new messages every minute while you're online. Messages you write offline are sent when you reconnect.</p>`;
 }
@@ -405,6 +414,7 @@ export function account(info) {
     <details style="margin-top:14px"><summary>Pay through GCash or bank transfer</summary><p class="small mute">Ask for the account details, then send your payment reference for review.</p>
     <div class="form" style="margin-top:14px"><label>Months<select id="pay_m">${[1, 3, 6, 12].map((m) => `<option value="${m}">${m} month${m > 1 ? "s" : ""} · ₱${(m * PRICE_MONTHLY).toLocaleString()}</option>`).join("")}</select></label><label>Payment reference no.<input id="pay_ref" placeholder="e.g. 1009 876 543210"></label></div>
     <div class="row" style="margin-top:12px"><button class="btn chalk" data-act="sendpay">Send payment reference</button><button class="btn" data-act="askpay">Ask for payment details</button></div></details></div>
+   <div class="card"><div class="row between"><h2>Encrypted chat</h2>${E2EE.state === "ready" ? '<span class="tag ok">On</span>' : E2EE.state ? `<button class="btn sm pri" data-act="e2ee">${E2EE.state === "recover" ? "Unlock" : "Turn on"}</button>` : '<span class="tag">Sign in to use</span>'}</div><p>Messages are encrypted on this computer before they're sent, so only you and the students in each chat can read them. Not E-Pandu, not your school.</p><p class="small mute" style="margin-top:8px">You need your 6-digit chat PIN to read your messages on another computer or after signing out.</p></div>
    <div class="card"><h2>Student app</h2><p>Students open this on their phones, sign up, and join with each class code.</p><div class="row between" style="margin-top:14px"><b style="overflow-wrap:anywhere">${esc(STUDENT_SITE)}</b><div class="row"><button class="btn sm" data-act="copysite">Copy link</button><button class="btn sm" data-act="opensite">Open</button></div></div></div>
   </div><div style="display:grid;gap:24px">
    ${classProgress()}

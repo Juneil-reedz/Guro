@@ -6,10 +6,44 @@ import { SUPABASE_URL, SUPABASE_KEY, STUDENT_SITE } from "./shared/config.js";
 import { call, D, all, byId, save, saveMany, kv, kvSet } from "./db.js";
 import { snapshot, attendanceOf } from "./grades.js";
 import { days1, hm } from "./ui.js";
+import { createKeyring, pinService } from "./shared/keyring.js";
+import { isEncrypted } from "./shared/e2ee.js";
 
 export const sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true, storageKey: "guro-teacher-auth" } });
 
 export const SYNC = { state: "idle", last: null, error: "", pending: 0, listeners: new Set() };
+
+// ---------- end-to-end encryption ----------
+// Messages are encrypted on this computer just before they're sent, and decrypted as they arrive, so the
+// server only ever holds scrambled text. Messages are kept readable in E-Pandu's records on this computer.
+// E2EE.state: "ready", "setup" (never set up), "recover" (needs the PIN on this computer), "error", or null.
+export const E2EE = { state: null };
+let ring = null;
+export function keyring() {
+  const id = kv("account")?.userId;
+  if (!id || id === "dev") return null;
+  if (ring?.uid !== id) { ring = createKeyring({ sb, userId: id, pin: pinService(new URL("api/e2ee-pin", STUDENT_SITE).href) }); ring.uid = id; E2EE.state = null; }
+  return ring;
+}
+export async function e2eeStatus() {
+  const r = keyring();
+  E2EE.state = r ? await r.status().catch(() => "error") : null;
+  return E2EE.state;
+}
+export async function e2eeSetup(pin) { await keyring().setup(pin); E2EE.state = "ready"; await reopenLocked(); }
+export async function e2eeRecover(pin) { await keyring().recover(pin); E2EE.state = "ready"; await reopenLocked(); }
+const convOf = (m) => (m.studentId ? "p:" + m.studentId : "c:" + m.classId);
+// Messages that arrived before this computer could read them: try again now.
+async function reopenLocked() {
+  const r = keyring();
+  if (!r?.ready) return;
+  const opened = [];
+  for (const m of all("messages").filter((x) => x.locked && x.cipher)) {
+    const text = await r.decrypt(m.cipher, convOf(m));
+    if (text !== null) opened.push({ ...m, body: text, locked: false });
+  }
+  if (opened.length) await saveMany("messages", opened, { sync: false });
+}
 const emit = () => SYNC.listeners.forEach((f) => f(SYNC));
 
 function friendly(e) {
@@ -104,6 +138,7 @@ export async function signIn({ email, password }) {
 
 export async function signOut() {
   try { await sb.auth.signOut(); } catch { /* offline: the local sign-out below is enough */ }
+  await ring?.forget(); ring = null; E2EE.state = null;
   await kvSet("account", null);
 }
 
@@ -244,10 +279,15 @@ async function push() {
         if (error) throw error;
       }
     } else if (coll === "messages") {
+      // Messages wait on this computer until encrypted chat is unlocked here.
+      if (E2EE.state !== "ready") continue;
+      const r = keyring();
       // New messages from the teacher, then edits and deletes of messages already sent.
       const fresh = docs.filter((m) => m.fromTeacher && !m._deleted && !m.remote && !m.deleted);
       if (fresh.length) {
-        const { error } = await sb.from("messages").upsert(fresh.map((m) => ({ id: m.id, class_id: m.classId, roster_id: m.studentId || null, sender_name: m.senderName || "", body: m.body, reply_to: m.replyTo || null, forwarded: !!m.forwarded })), { ignoreDuplicates: true });
+        const rows = [];
+        for (const m of fresh) rows.push({ id: m.id, class_id: m.classId, roster_id: m.studentId || null, sender_name: m.senderName || "", body: await r.encrypt(m.body, convOf(m)), reply_to: m.replyTo || null, forwarded: !!m.forwarded });
+        const { error } = await sb.from("messages").upsert(rows, { ignoreDuplicates: true });
         if (error) throw error;
         await saveMany("messages", fresh.map((m) => ({ ...m, remote: true })), { sync: false });
       }
@@ -257,7 +297,7 @@ async function push() {
         await save("messages", { ...m, deletedSent: true }, { sync: false });
       }
       for (const m of docs.filter((m) => m.remote && m.fromTeacher && !m.deleted && m.editPending)) {
-        const { error } = await sb.from("messages").update({ body: m.body }).eq("id", m.id);
+        const { error } = await sb.from("messages").update({ body: await r.encrypt(m.body, convOf(m)) }).eq("id", m.id);
         if (error) throw error;
         await save("messages", { ...m, editPending: false }, { sync: false });
       }
@@ -324,12 +364,16 @@ async function pull() {
   // New, edited and deleted messages since the last check.
   const { data: msgs, error: e2 } = await sb.from("messages").select("*").in("class_id", ids).gt("updated_at", cur.msgs2 || "1970-01-01").order("updated_at").limit(1000);
   if (e2) throw e2;
-  const fresh = [], changed = [];
+  const fresh = [], changed = [], r = E2EE.state === "ready" ? keyring() : null;
   for (const m of msgs || []) {
     const old = byId("messages", m.id);
     if (old && (old.editPending || (old.deleted && !old.deletedSent))) continue; // a change made here that hasn't been sent yet wins
-    const doc = { ...(old || {}), id: m.id, classId: m.class_id, studentId: m.roster_id, body: m.body, fromTeacher: m.from_teacher, senderName: m.sender_name, createdAt: m.created_at, sender: m.sender, replyTo: m.reply_to, replyName: m.reply_name, replyBody: m.reply_body, editedAt: m.edited_at, deleted: m.deleted, forwarded: m.forwarded, remote: true, read: old ? old.read : m.from_teacher };
-    if (!old) fresh.push(doc); else if (old.body !== m.body || !!old.deleted !== !!m.deleted || old.editedAt !== m.edited_at || !old.remote) changed.push(doc);
+    const conv = m.roster_id ? "p:" + m.roster_id : "c:" + m.class_id;
+    let body = m.body, cipher = null, locked = false, replyBody = m.reply_body;
+    if (isEncrypted(m.body)) { cipher = m.body; const text = r ? await r.decrypt(m.body, conv) : null; locked = text === null; body = text ?? ""; }
+    if (isEncrypted(replyBody)) replyBody = (r ? await r.decrypt(replyBody, conv) : null) ?? "Encrypted message";
+    const doc = { ...(old || {}), id: m.id, classId: m.class_id, studentId: m.roster_id, body, cipher, locked, fromTeacher: m.from_teacher, senderName: m.sender_name, createdAt: m.created_at, sender: m.sender, replyTo: m.reply_to, replyName: m.reply_name, replyBody, editedAt: m.edited_at, deleted: m.deleted, forwarded: m.forwarded, remote: true, read: old ? old.read : m.from_teacher };
+    if (!old) fresh.push(doc); else if ((old.cipher || old.body) !== m.body || !!old.deleted !== !!m.deleted || old.editedAt !== m.edited_at || !old.remote) changed.push(doc);
   }
   if (fresh.length || changed.length) await saveMany("messages", [...fresh, ...changed], { sync: false });
   if (msgs?.length) cur.msgs2 = msgs[msgs.length - 1].updated_at;
@@ -356,9 +400,12 @@ export function syncNow() {
         SYNC.state = "basic"; SYNC.pending = 0; return null;
       }
       await loadPreviouslyShared(s.session.user.id);
+      if (E2EE.state !== "ready") await e2eeStatus();
       await push();
       await publishPending();
       const got = await pull();
+      // Share chat keys with students who turned on encrypted chat since, and open messages that waited for a key.
+      if (E2EE.state === "ready") { await keyring().shareAll().catch(() => {}); await reopenLocked(); }
       SYNC.state = "ok"; SYNC.last = new Date().toISOString(); SYNC.pending = 0;
       await kvSet("lastSync", SYNC.last);
       return got;

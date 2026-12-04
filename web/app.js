@@ -6,6 +6,8 @@ import "@fontsource/lexend/700.css";
 import "./web.css";
 import { createClient } from "@supabase/supabase-js";
 import { SUPABASE_URL, SUPABASE_KEY, MAX_FILE_MB, VAPID_PUBLIC } from "../src/shared/config.js";
+import { createKeyring } from "../src/shared/keyring.js";
+import { isEncrypted } from "../src/shared/e2ee.js";
 
 // What a link from an email brought with it (read before Supabase takes it out of the address).
 const LANDING = { hash: new URLSearchParams(location.hash.slice(1)), q: new URLSearchParams(location.search) };
@@ -41,6 +43,7 @@ const IC = {
   group: '<circle cx="9" cy="8" r="3.2"/><path d="M3 19a6 6 0 0 1 12 0"/><path d="M16 5.5a3 3 0 0 1 0 5.8M18 19a5.5 5.5 0 0 0-3-4.9"/>',
   link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
   leave: '<path d="M14 4h5v16h-5"/><path d="M10 8l-4 4 4 4M6 12h10"/>',
 };
 const svg = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${IC[k]}</svg>`;
@@ -53,6 +56,8 @@ function notify(kind, title, msg = "", ms) {
   ms ??= TOAST_MS[kind] || 4000;
   const same = [...box.children].find((x) => x.dataset.key === key);
   if (same) { same.restart(ms); return; }
+  // Once something works, earlier problems no longer apply.
+  if (kind === "ok") box.querySelectorAll(".nt.err").forEach((x) => x.remove());
   const n = document.createElement("div");
   n.className = "nt " + kind;
   n.dataset.key = key;
@@ -100,11 +105,27 @@ async function loadOlder(cid) {
   const { data, error } = await sb.from("messages").select("*").eq("class_id", cid).lt("created_at", oldest?.created_at || new Date().toISOString()).order("created_at", { ascending: false }).limit(MSG_PAGE);
   if (error) throw error;
   St.moreMsgs[cid] = (data || []).length === MSG_PAGE;
+  await openAll(data || []);
   St.msgs = tidyMsgs([...(data || []), ...St.msgs]);
 }
+// ---------- end-to-end encryption ----------
+// Every chat is encrypted on the sender's device. Chats are "p:<roster id>" (with the teacher), "c:<class id>"
+// (the class chat) and "g:<group id>" (a group chat). St.e2ee is "ready", "setup", "recover" or "error".
+const convOf = (m) => (m.group_id ? "g:" + m.group_id : m.roster_id ? "p:" + m.roster_id : "c:" + m.class_id);
+async function openMsg(m) {
+  const conv = convOf(m);
+  if (isEncrypted(m.body)) { m.cipher = m.body; const t = St.keys ? await St.keys.decrypt(m.body, conv) : null; m.locked = t === null; m.body = t ?? ""; }
+  if (isEncrypted(m.reply_body)) m.reply_body = (St.keys ? await St.keys.decrypt(m.reply_body, conv) : null) ?? "Encrypted message";
+  return m;
+}
+const openAll = (list) => Promise.all(list.map(openMsg));
+const seal = (text, conv) => St.keys.encrypt(text, conv);
+
 async function loadAll() {
   St.loadedAt = Date.now();
   const uid = St.user.id;
+  if (St.keys?.user !== uid) { St.keys = createKeyring({ sb, userId: uid }); St.keys.user = uid; }
+  St.e2ee = await St.keys.status().catch(() => "error");
   const [ro, pend, prof, paused] = await Promise.all([
     sb.from("roster").select("*").eq("student_user", uid).eq("removed", false),
     sb.rpc("my_pending"),
@@ -137,12 +158,15 @@ async function loadAll() {
   for (const r of [c, p, a, s, g, m]) if (r.error) throw r.error;
   St.moreMsgs = m.more || {};
   m.data = tidyMsgs(m.data);
+  await openAll(m.data);
   St.photos = {};
   Object.assign(St, { classes: c.data, posts: p.data.filter((x) => !x.deleted), asg: a.data, subs: s.data, grades: g.data, msgs: m.data });
   saveOfflineAssignments(uid);
   await loadGroups(ids);
   if (St.user?.id !== uid) return;
   listen(ids);
+  // Shares chat keys with classmates who turned on encrypted chat since; runs in the background.
+  if (St.e2ee === "ready") void St.keys.shareAll().catch(() => {});
 }
 
 // Group chats students start themselves. If the database doesn't have them yet, the rest of the app still loads.
@@ -153,28 +177,34 @@ async function loadGroups(ids) {
   const { data: ms } = await sb.from("student_group_messages").select("*").in("group_id", St.groups.map((g) => g.id))
     .order("created_at", { ascending: false }).limit(400);
   St.gmsgs = tidyMsgs(ms || []);
+  await openAll(St.gmsgs);
 }
 
 function listen(ids) {
   if (St.channel) sb.removeChannel(St.channel);
   St.channel = sb.channel("guro-msgs");
-  for (const id of ids) St.channel.on("postgres_changes", { event: "UPDATE", schema: "public", table: "messages", filter: `class_id=eq.${id}` }, ({ new: m }) => {
+  for (const id of ids) St.channel.on("postgres_changes", { event: "UPDATE", schema: "public", table: "messages", filter: `class_id=eq.${id}` }, async ({ new: m }) => {
     if (!St.msgs.some((x) => x.id === m.id)) return;
+    await openMsg(m);
     St.msgs = St.msgs.map((x) => (x.id === m.id ? { ...x, ...m } : x));
     if (St.room === m.class_id && St.rtab === "chat") render();
   });
-  for (const g of St.groups) St.channel.on("postgres_changes", { event: "INSERT", schema: "public", table: "student_group_messages", filter: `group_id=eq.${g.id}` }, ({ new: m }) => {
+  for (const g of St.groups) St.channel.on("postgres_changes", { event: "INSERT", schema: "public", table: "student_group_messages", filter: `group_id=eq.${g.id}` }, async ({ new: m }) => {
+    if (St.gmsgs.some((x) => x.id === m.id)) return;
+    await openMsg(m);
     if (St.gmsgs.some((x) => x.id === m.id)) return;
     St.gmsgs.push(m);
     if (m.sender !== St.user.id && St.room && St.rtab === "chat" && St.chat === "group:" + m.group_id) render();
   });
-  for (const id of ids) St.channel.on("postgres_changes", { event: "INSERT", schema: "public", table: "messages", filter: `class_id=eq.${id}` }, ({ new: m }) => {
+  for (const id of ids) St.channel.on("postgres_changes", { event: "INSERT", schema: "public", table: "messages", filter: `class_id=eq.${id}` }, async ({ new: m }) => {
+    if (St.msgs.some((x) => x.id === m.id)) return;
+    await openMsg(m);
     if (St.msgs.some((x) => x.id === m.id)) return;
     St.msgs.push(m);
     if (m.sender === St.user.id) return;
     const here = St.room === m.class_id && St.rtab === "chat";
     render();
-    if (!here && m.from_teacher) notify("info", `New message from ${clsOf(m.class_id)?.teacher_name || "your teacher"}`, m.body.slice(0, 80));
+    if (!here && m.from_teacher) notify("info", `New message from ${clsOf(m.class_id)?.teacher_name || "your teacher"}`, m.locked ? "" : m.body.slice(0, 80));
   });
   St.channel.subscribe();
 }
@@ -323,6 +353,7 @@ function profile() {
   <section class="card"><h3>Settings</h3>
     <div class="setrow"><span>Dark mode</span><button class="switch ${dark ? "on" : ""}" data-act="theme" role="switch" aria-checked="${dark}" aria-label="Dark mode"><i></i></button></div>
     <div class="setrow"><span>Phone notifications${PUSH.on ? "" : isIOS && !standalone ? '<small class="block mute">Add E-Pandu to your Home Screen first</small>' : ""}</span><button class="switch ${PUSH.on ? "on" : ""}" data-act="${PUSH.on ? "pushoff" : "pushon"}" role="switch" aria-checked="${PUSH.on}" aria-label="Phone notifications"><i></i></button></div>
+    <div class="setrow"><span>Encrypted chat</span>${St.e2ee === "ready" ? '<span class="tag ok">On</span>' : `<button class="btn sm" data-act="e2ee">${St.e2ee === "recover" ? "Unlock" : "Turn on"}</button>`}</div>
     <div class="setrow"><span>Password</span><button class="btn sm" data-act="pwform">Change</button></div>
     <div class="setrow"><span>E-Pandu shows only your own grades and work.</span></div></section>
   <button class="btn wide out" data-act="signout">Sign out</button>`;
@@ -416,12 +447,12 @@ function roomChat(c) {
   const cleared = +(localStorage.getItem(clearKey(c.id)) || 0);
   const list = threadMsgs(c, r).filter((m) => new Date(m.created_at).getTime() > cleared);
   const locked = St.chat === "class" && c.chat_locked;
-  return `<div class="chathead"><div class="seg"><button data-chat="teacher" class="${St.chat === "teacher" ? "on" : ""}">${esc(c.teacher_name || "Teacher")}</button><button data-chat="class" class="${St.chat === "class" ? "on" : ""}">Class chat</button><button data-chat="groups">Groups</button></div><button class="dots big" data-act="chatmenu" aria-label="Chat options">${svg("dots")}</button></div>
-  ${locked ? '<p class="small mute">Only your teacher can post here.</p>' : ""}
+  return `<div class="chathead"><div class="seg"><button data-chat="teacher" class="${St.chat === "teacher" ? "on" : ""}">${esc(c.teacher_name || "Teacher")}</button><button data-chat="class" class="${St.chat === "class" ? "on" : ""}">Class</button><button data-chat="groups">Groups</button></div><button class="dots big" data-act="chatmenu" aria-label="Chat options">${svg("dots")}</button></div>
+  ${e2eeBar()}${locked ? '<p class="small mute">Only your teacher can post here.</p>' : ""}
   <div class="msgs" id="msgs">${St.moreMsgs?.[c.id] ? `<button class="btn sm older" data-act="older">Show older messages</button>` : ""}${list.map((m) => msgHtml(m, c)).join("") || `<p class="empty">${cleared ? "You cleared this chat. New messages show here." : St.chat === "teacher" ? "Send your teacher a message. Only you and your teacher can see it." : "No messages in the class chat yet."}</p>`}</div>
   ${locked ? "" : `<div class="composer"><div class="cwrap">${composeBar(c)}<div class="crow"><input id="msgin" placeholder="${St.edit ? "Edit your message" : St.chat === "teacher" ? "Message your teacher" : "Message the class"}" autocomplete="off" value="${St.edit ? esc(St.msgs.find((x) => x.id === St.edit)?.body || "") : ""}"><button class="btn pri" data-act="send">${St.edit ? "Save" : "Send"}</button></div></div></div>`}`;
 }
-const chatSeg = (c) => `<div class="seg"><button data-chat="teacher">${esc(c.teacher_name || "Teacher")}</button><button data-chat="class">Class chat</button><button data-chat="groups" class="on">Groups</button></div>`;
+const chatSeg = (c) => `<div class="seg"><button data-chat="teacher">${esc(c.teacher_name || "Teacher")}</button><button data-chat="class">Class</button><button data-chat="groups" class="on">Groups</button></div>`;
 const groupLink = (g) => `${HERE}#group/${g.invite_token}`;
 // Class lists write "Cruz, Mark" or "Mark Cruz"; previews use the first name either way.
 const firstName = (n) => { const s = (n || "Classmate").trim(); return (s.includes(",") ? s.split(",")[1] : s).trim().split(/\s+/)[0] || "Classmate"; };
@@ -430,21 +461,21 @@ function groupList(c) {
   const last = (g) => St.gmsgs.filter((m) => m.group_id === g.id).slice(-1)[0];
   const rows = gs.map((g) => ({ g, m: last(g) })).sort((a, b) => (b.m?.created_at || b.g.created_at).localeCompare(a.m?.created_at || a.g.created_at));
   return `<div class="chathead">${chatSeg(c)}</div>
-  ${rows.length ? `<div class="glist">${rows.map(({ g, m }) => `<button class="grow" data-chat="group:${g.id}"><span class="gav">${svg("group")}</span><span class="gtx"><b>${esc(g.name)}</b><span>${m ? `${m.sender === St.user.id ? "You" : esc(firstName(m.sender_name))}: ${esc(m.body)}` : "No messages yet"}</span></span><small>${fmt(m?.created_at || g.created_at, { month: "short", day: "numeric" })}</small></button>`).join("")}</div>`
+  ${rows.length ? `<div class="glist">${rows.map(({ g, m }) => `<button class="grow" data-chat="group:${g.id}"><span class="gav">${svg("group")}</span><span class="gtx"><b>${esc(g.name)}</b><span>${m ? `${m.sender === St.user.id ? "You" : esc(firstName(m.sender_name))}: ${m.locked ? "Encrypted message" : esc(m.body)}` : "No messages yet"}</span></span><small>${fmt(m?.created_at || g.created_at, { month: "short", day: "numeric" })}</small></button>`).join("")}</div>`
     : `<div class="gempty">${svg("group")}<h3>Study with classmates</h3><p>Start a group chat for a project or review, then send its link to classmates in ${esc(c.code)}.</p></div>`}
-  <button class="btn pri wide" data-act="newgroup">${svg("plus")}New group</button>
+  ${e2eeBar()}<button class="btn pri wide" data-act="newgroup">${svg("plus")}New group</button>
   <p class="small mute gnote">Only classmates in ${esc(c.code)} can join with a group's link. Your teacher can't see group chats.</p>`;
 }
 function groupChat(c, g) {
   const list = St.gmsgs.filter((m) => m.group_id === g.id);
   return `<div class="chathead"><button class="btn sm" data-chat="groups" aria-label="All groups">${svg("back")}Groups</button><b class="gtitle">${esc(g.name)}</b><button class="dots big" data-act="groupmenu" aria-label="Group options">${svg("dots")}</button></div>
-  <div class="msgs" id="msgs">${list.map((m) => gmsgHtml(m, c)).join("") || `<p class="empty">No messages yet. Say hi, or share the invite link from the ⋯ menu.</p>`}</div>
+  ${e2eeBar()}<div class="msgs" id="msgs">${list.map((m) => gmsgHtml(m, c)).join("") || `<p class="empty">No messages yet. Say hi, or share the invite link from the ⋯ menu.</p>`}</div>
   <div class="composer"><div class="cwrap"><div class="crow"><input id="gmsgin" placeholder="Message ${esc(g.name)}" autocomplete="off" maxlength="2000"><button class="btn pri" data-act="gsend">Send</button></div></div></div>`;
 }
 function gmsgHtml(m, c) {
   const me = m.sender === St.user.id, who = me ? "You" : m.sender_name || "Classmate";
   const pic = me ? St.profile?.avatar : (St.photos[c.id] || {})[m.sender];
-  return `<div class="mrow ${me ? "me" : ""}" data-gmid="${m.id}">${avatar(pic, me ? myName() : who, "sm")}<div class="bub ${me ? "me" : ""}">${me ? "" : `<div class="who">${esc(who)}</div>`}${esc(m.body)}<small>${fmt(m.created_at)}</small></div>${me ? `<button class="dots" data-act="gdelmsg" data-id="${m.id}" aria-label="Delete message">${svg("trash")}</button>` : ""}</div>`;
+  return `<div class="mrow ${me ? "me" : ""}" data-gmid="${m.id}">${avatar(pic, me ? myName() : who, "sm")}<div class="bub ${me ? "me" : ""}">${me ? "" : `<div class="who">${esc(who)}</div>`}${m.locked ? lockedText() : esc(m.body)}<small>${fmt(m.created_at)}</small></div>${me ? `<button class="dots" data-act="gdelmsg" data-id="${m.id}" aria-label="Delete message">${svg("trash")}</button>` : ""}</div>`;
 }
 const curGroup = () => St.groups.find((g) => "group:" + g.id === St.chat);
 async function shareGroup(g) {
@@ -468,6 +499,21 @@ async function openInvite() {
   if (g.joined) { location.hash = `class/${g.class_id}/chat`; St.chat = "group:" + g.group_id; return; }
   openSheet(`<h2>Join ${esc(g.name)}?</h2><p class="small mute">${esc(g.class_code)} · ${esc(g.class_title)} · ${g.members} member${g.members === 1 ? "" : "s"}</p><p class="small">Only classmates in ${esc(g.class_code)} can join. Your teacher can't see group chats.</p><div class="form"><button class="btn pri wide" data-act="gjoin" data-token="${esc(token)}">Join group</button><button class="btn wide" data-act="closesheet">Not now</button></div>`);
 }
+const lockedText = () => `<i class="gonetext">${svg("lock")}Can't be shown on this device yet</i>`;
+// Shown in every chat: a short note when encryption is on, or what to do when it isn't set up on this device.
+function e2eeBar() {
+  if (St.e2ee === "ready") return `<p class="e2ee-note">${svg("lock")}Messages are end-to-end encrypted. Only the people in this chat can read them.</p>`;
+  const [title, text, btn] = St.e2ee === "recover" ? ["Unlock your messages on this device", "Enter your 6-digit chat PIN.", "Unlock"]
+    : St.e2ee === "setup" ? ["Turn on encrypted chat to send messages", "Only the people in each chat will be able to read what you write.", "Turn on"]
+    : ["Encrypted chat isn't available right now", "Check your internet connection, then refresh.", ""];
+  return `<div class="e2eebar">${svg("lock")}<div><b>${title}</b><span>${text}</span></div>${btn ? `<button class="btn sm pri" data-act="e2ee">${btn}</button>` : `<button class="btn sm" data-act="refresh">Refresh</button>`}</div>`;
+}
+const pinFields = (label) => `<label>${label}<input id="pin1" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="new-password" placeholder="6 digits"></label><label>Type it again<input id="pin2" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="new-password" placeholder="6 digits"></label>`;
+function e2eeSheet(startOver = false) {
+  if (St.e2ee === "recover" && !startOver) return openSheet(`<h2>Unlock your messages</h2><p class="small mute">Enter the 6-digit PIN you chose when you turned on encrypted chat. You only need it once on each phone or browser.</p><form id="e2eef" class="form" novalidate><label>Chat PIN<input id="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off" placeholder="6 digits"></label><button class="btn pri wide" data-act="e2eeunlock">Unlock</button></form><button class="linkbtn" data-act="e2eelost">Forgot your PIN?</button>`);
+  if (St.e2ee === "setup" || startOver) return openSheet(`<h2>${startOver ? "Choose a new chat PIN" : "Turn on encrypted chat"}</h2>${startOver ? '<p class="small mute">Messages sent to you before now will stay locked on every device. New messages work normally.</p>' : "<p>Your messages are locked on your phone before they're sent, so only the people in each chat can read them: not E-Pandu, not your school.</p>"}<p class="small mute">Choose a 6-digit PIN. You need it to read your messages on another phone or browser, or after signing out. Avoid easy ones like your birthday or 123456.</p><form id="e2eef" class="form" novalidate>${pinFields("Chat PIN")}<button class="btn pri wide" data-act="e2eesetup">${startOver ? "Start over with this PIN" : "Turn on encrypted chat"}</button></form>`);
+  return notify("err", "Encrypted chat isn't available right now", "Check your internet connection, then refresh.");
+}
 const clearKey = (cid) => `guro-cleared-${St.user.id}-${cid}-${St.chat}`;
 const threadMsgs = (c, r) => St.msgs.filter((m) => m.class_id === c.id && (St.chat === "teacher" ? m.roster_id === r.id : !m.roster_id));
 // Who wrote a message, as this student sees it: "You", the teacher, or a classmate.
@@ -479,8 +525,8 @@ function msgHtml(m, c) {
   const qWho = orig ? whoOf(orig, c) : m.reply_name;
   const quote = m.reply_to || m.reply_body ? `<button class="quote" data-jump="${esc(m.reply_to || "")}"><b>${esc(qWho || "Message")}</b><span>${esc(orig ? (orig.deleted ? "Message deleted" : orig.body) : m.reply_body)}</span></button>` : "";
   return `<div class="mrow ${me ? "me" : ""} ${m.deleted ? "gone" : ""}" data-mid="${m.id}"><span class="swipe-ic">${svg("reply")}</span>${avatar(pic, me ? myName() : who, "sm")}
-    <div class="bub ${me ? "me" : ""}">${!me && St.chat === "class" ? `<div class="who">${esc(who)}</div>` : ""}${m.forwarded && !m.deleted ? `<div class="fwd">${svg("forward")}Forwarded</div>` : ""}${m.deleted ? "" : quote}${m.deleted ? `<i class="gonetext">${me ? "You deleted this message" : "This message was deleted"}</i>` : esc(m.body)}<small>${fmt(m.created_at)}${m.edited_at && !m.deleted ? " · edited" : ""}</small></div>
-    ${m.deleted ? "" : `<button class="dots" data-act="msgmenu" data-id="${m.id}" aria-label="Message options">${svg("dots")}</button>`}</div>`;
+    <div class="bub ${me ? "me" : ""}">${!me && St.chat === "class" ? `<div class="who">${esc(who)}</div>` : ""}${m.forwarded && !m.deleted ? `<div class="fwd">${svg("forward")}Forwarded</div>` : ""}${m.deleted ? "" : quote}${m.deleted ? `<i class="gonetext">${me ? "You deleted this message" : "This message was deleted"}</i>` : m.locked ? lockedText() : esc(m.body)}<small>${fmt(m.created_at)}${m.edited_at && !m.deleted ? " · edited" : ""}</small></div>
+    ${m.deleted || m.locked ? "" : `<button class="dots" data-act="msgmenu" data-id="${m.id}" aria-label="Message options">${svg("dots")}</button>`}</div>`;
 }
 function composeBar(c) {
   if (St.edit) return `<div class="replybar edit"><div><b>Editing your message</b></div><button class="x" data-act="cancelcompose" aria-label="Cancel">×</button></div>`;
@@ -820,6 +866,7 @@ document.addEventListener("click", async (e) => {
     case "delmsgok": return busy(t, "Deleting", async () => {
       const { data, error } = await sb.from("messages").update({ deleted: true }).eq("id", d.id).select().single();
       if (error) throw error;
+      await openMsg(data);
       St.msgs = St.msgs.map((x) => (x.id === data.id ? data : x)); closeSheet(); render(); notify("ok", "Message deleted");
     });
     case "fwdmsg": {
@@ -828,10 +875,12 @@ document.addEventListener("click", async (e) => {
       const targets = St.classes.flatMap((c) => [{ c, roster: myRoster(c.id)?.id, label: c.teacher_name || "Teacher" }, ...(c.chat_locked ? [] : [{ c, roster: null, label: "Class chat" }])]);
       return openSheet(`<h2>Forward to…</h2><div class="quote static"><span>${esc(m.body)}</span></div><div class="fwdlist">${targets.map((x) => `<button class="frow" data-act="fwdto" data-id="${m.id}" data-cls="${x.c.id}" data-roster="${x.roster || ""}" style="--c:${esc(x.c.color)}"><span class="ft" style="background:${esc(x.c.color)}">${esc(x.c.code.slice(0, 6))}</span><span class="fn"><b>${esc(x.label)}</b><small>${esc(x.c.code)} · ${esc(x.c.title)}</small></span>${svg("forward")}</button>`).join("")}</div>`);
     }
-    case "fwdto": return busy(t, "Sending", async () => {
+    case "fwdto": if (St.e2ee !== "ready") return e2eeSheet(); return busy(t, "Sending", async () => {
       const m = St.msgs.find((x) => x.id === d.id);
-      const { data, error } = await sb.from("messages").insert({ class_id: d.cls, roster_id: d.roster || null, body: m.body, forwarded: true }).select().single();
+      const conv = d.roster ? "p:" + d.roster : "c:" + d.cls;
+      const { data, error } = await sb.from("messages").insert({ class_id: d.cls, roster_id: d.roster || null, body: await seal(m.body, conv), forwarded: true }).select().single();
       if (error) throw error;
+      await openMsg(data);
       St.msgs.push(data); closeSheet();
       const c = clsOf(d.cls); notify("ok", "Forwarded", `To ${d.roster ? c.teacher_name || "your teacher" : "the " + c.code + " class chat"}.`);
       render();
@@ -843,6 +892,27 @@ document.addEventListener("click", async (e) => {
     case "clearchat": return openSheet(`<h2>Delete this chat?</h2><p class="small mute">The messages are removed from your view. ${St.chat === "teacher" ? "Your teacher" : "Your classmates and teacher"} still see them. New messages will still show.</p><div class="form"><button class="btn wide danger" data-act="clearchatok">Delete chat</button><button class="btn wide" data-act="closesheet">Cancel</button></div>`);
     case "clearchatok": localStorage.setItem(clearKey(St.room), String(Date.now())); closeSheet(); render(); return notify("ok", "Chat deleted", "Only from your view.");
     case "reload": return location.reload();
+    case "e2ee": return e2eeSheet();
+    case "e2eesetup": {
+      e.preventDefault();
+      const a = $("pin1").value.trim(), b = $("pin2").value.trim();
+      if (!/^\d{6}$/.test(a)) { $("pin1").classList.add("bad"); return notify("err", "Use exactly 6 digits for your PIN"); }
+      if (a !== b) { $("pin2").classList.add("bad"); return notify("err", "The two PINs don't match", "Type the same 6 digits in both boxes."); }
+      if (/^(\d)\1{5}$/.test(a) || "0123456789".includes(a) || "9876543210".includes(a)) { $("pin1").classList.add("bad"); return notify("err", "Choose a harder PIN", "Avoid repeated or consecutive digits like 111111 or 123456."); }
+      return busy(t, "Turning on", async () => {
+        await St.keys.setup(a);
+        St.e2ee = "ready"; closeSheet(); await loadAll(); render();
+        notify("ok", "Encrypted chat is on", "Remember your PIN. You need it on a new phone or after signing out.");
+      });
+    }
+    case "e2eeunlock": {
+      e.preventDefault();
+      return busy(t, "Unlocking", async () => {
+        await St.keys.recover($("pin").value.trim());
+        St.e2ee = "ready"; closeSheet(); await loadAll(); render(); notify("ok", "Messages unlocked");
+      });
+    }
+    case "e2eelost": return e2eeSheet(true);
     case "newgroup": return openSheet(`<h2>New group chat</h2><p class="small mute">For ${esc(clsOf(St.room)?.code || "this class")}. You'll get a link to send to classmates.</p><form id="gnew" class="form" novalidate><label>Group name<input id="g_name" maxlength="60" placeholder="e.g. Thesis group" autocomplete="off"></label><button class="btn pri wide" data-act="gcreate">Create group</button></form>`);
     case "gcreate": {
       e.preventDefault();
@@ -907,9 +977,11 @@ document.addEventListener("click", async (e) => {
     case "gsend": {
       const body = $("gmsgin").value.trim(), g = curGroup();
       if (!body || !g) return;
+      if (St.e2ee !== "ready") return e2eeSheet();
       return busy(t, "", async () => {
-        const { data, error } = await sb.from("student_group_messages").insert({ group_id: g.id, body }).select().single();
+        const { data, error } = await sb.from("student_group_messages").insert({ group_id: g.id, body: await seal(body, "g:" + g.id) }).select().single();
         if (error) throw error;
+        await openMsg(data);
         if (!St.gmsgs.some((x) => x.id === data.id)) St.gmsgs.push(data);
         render(); $("gmsgin")?.focus();
       });
@@ -936,15 +1008,21 @@ document.addEventListener("click", async (e) => {
     case "send": {
       const body = $("msgin").value.trim(), c = clsOf(St.room), r = myRoster(c.id);
       if (!body) return;
+      if (St.e2ee !== "ready") return e2eeSheet();
+      if (body.length > 4000) return notify("err", "That message is too long", "Keep it under 4,000 characters, or send it in parts.");
       return busy(t, "", async () => {
         if (St.edit) {
-          const { data, error } = await sb.from("messages").update({ body }).eq("id", St.edit).select().single();
+          const orig = St.msgs.find((x) => x.id === St.edit);
+          const { data, error } = await sb.from("messages").update({ body: await seal(body, convOf(orig)) }).eq("id", St.edit).select().single();
           if (error) throw error;
+          await openMsg(data);
           St.msgs = St.msgs.map((x) => (x.id === data.id ? data : x)); St.edit = null; render();
           return notify("ok", "Message edited");
         }
-        const { data, error } = await sb.from("messages").insert({ class_id: c.id, roster_id: St.chat === "teacher" ? r.id : null, body, reply_to: St.reply?.id || null }).select().single();
+        const conv = St.chat === "teacher" ? "p:" + r.id : "c:" + c.id;
+        const { data, error } = await sb.from("messages").insert({ class_id: c.id, roster_id: St.chat === "teacher" ? r.id : null, body: await seal(body, conv), reply_to: St.reply?.id || null }).select().single();
         if (error) throw error;
+        await openMsg(data);
         if (!St.msgs.some((x) => x.id === data.id)) St.msgs.push(data);
         St.reply = null; render(); $("msgin")?.focus();
       });
@@ -987,6 +1065,7 @@ document.addEventListener("click", async (e) => {
       const user = St.user.id;
       const { error } = await sb.auth.signOut();
       if (error) return notify("err", "Couldn't sign out", errText(error));
+      await St.keys?.forget(); St.keys = null; St.e2ee = null;
       if ("caches" in window) await caches.delete(lessonCache(user)).catch(() => {});
       St.user = null; location.hash = ""; return render();
     }
