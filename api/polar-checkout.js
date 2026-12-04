@@ -27,9 +27,12 @@ export default async function handler(req, res) {
     const { data: { user }, error: authError } = await sb.auth.getUser(bearer);
     if (authError || !user) return res.status(401).json({ error: "Sign in to E-Pandu again." });
     const { data: teacher, error } = await sb.from("teachers")
-      .select("id,plan,trial_started_at,trial_ends,paid_until,polar_paid_until,polar_customer_id").eq("id", user.id).maybeSingle();
+      .select("id,plan,complimentary,trial_started_at,trial_ends,paid_until,polar_paid_until,polar_customer_id").eq("id", user.id).maybeSingle();
     if (error) throw error;
     if (!teacher) return res.status(403).json({ error: "Set up your E-Pandu account before subscribing." });
+    if (teacher.complimentary && req.query?.action !== "manage") {
+      return res.status(409).json({ error: "Your account already includes student features at no charge." });
+    }
 
     const headers = { Authorization: "Bearer " + token, "Content-Type": "application/json" };
     const state = await fetch(api + "/v1/customers/external/" + encodeURIComponent(user.id) + "/state", { headers });

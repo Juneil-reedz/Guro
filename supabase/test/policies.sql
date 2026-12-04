@@ -121,9 +121,20 @@ set role authenticated;
 do $$ begin
   begin insert into public.posts (id, class_id, title) values (gen_random_uuid(), '10000000-0000-0000-0000-000000000001', 'x'); raise exception 'FAIL: expired trial still posts';
   exception when insufficient_privilege then null; end;
+  begin perform public.admin_set_complimentary(auth.uid(), true); raise exception 'FAIL: teacher made own account complimentary';
+  exception when raise_exception then if sqlerrm like 'FAIL%' then raise; end if; end;
 end $$;
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000ad', 'areedzgonzales@gmail.com');
 select count(*) as teachers_visible_to_admin from public.admin_teachers();
+-- Complimentary access keeps a teacher active without a trial or payment, and can be taken back.
+select complimentary from public.admin_set_complimentary((select id from public.teachers where email = 'teacher@a.com'), true, 'School partner');
+do $$ begin if (select plan from public.admin_teachers() where email = 'teacher@a.com') <> 'comp' then raise exception 'FAIL: admin list does not show complimentary'; end if; end $$;
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a', 'teacher@a.com');
+insert into public.posts (id, class_id, title) values (gen_random_uuid(), '10000000-0000-0000-0000-000000000001', 'complimentary');
+do $$ begin if not public.teacher_active(auth.uid()) then raise exception 'FAIL: complimentary teacher is not active'; end if; end $$;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000ad', 'areedzgonzales@gmail.com');
+select complimentary from public.admin_set_complimentary((select id from public.teachers where email = 'teacher@a.com'), false);
+do $$ begin if public.teacher_active((select id from public.teachers where email = 'teacher@a.com')) then raise exception 'FAIL: complimentary access was not removed'; end if; end $$;
 select plan, paid_until > now() + interval '27 days' as one_month_added from public.admin_set_plan((select id from public.teachers where email = 'teacher@a.com'), 'paid', 1, 'GCash ref 123');
 select pg_temp.as_user('00000000-0000-0000-0000-00000000000a', 'teacher@a.com');
 insert into public.posts (id, class_id, title) values (gen_random_uuid(), '10000000-0000-0000-0000-000000000001', 'paid again');

@@ -24,10 +24,12 @@ function friendly(e) {
 export function accountActive(acc = kv("account")) {
   if (!acc) return false;
   const now = Date.now();
-  return trialActive(acc, now) || Date.parse(acc.paidUntil) > now;
+  return acc.complimentary === true || trialActive(acc, now) || Date.parse(acc.paidUntil) > now;
 }
 export const trialActive = (acc, now = Date.now()) => Boolean(acc?.plan !== "free" && acc?.trialStartedAt && Date.parse(acc.trialEnds) > now);
-export const canStartTrial = (acc) => Boolean(acc && !acc.trialStartedAt && !acc.paidUntil && !acc.polarCustomer && acc.plan !== "paid");
+export const canStartTrial = (acc) => Boolean(acc && !acc.complimentary && !acc.trialStartedAt && !acc.paidUntil && !acc.polarCustomer && acc.plan !== "paid");
+// Trials started through Polar checkout have a saved card. Trials from Pandu 1.0.7 and earlier don't: nothing is charged when they end.
+export const cardTrial = (acc) => trialActive(acc) && acc.polarCustomer === true;
 export function daysLeft(acc = kv("account")) {
   if (!acc) return null;
   const end = Math.max(acc.trialStartedAt && acc.plan !== "free" ? Date.parse(acc.trialEnds) || 0 : 0, Date.parse(acc.paidUntil) || 0);
@@ -38,7 +40,7 @@ export function daysLeft(acc = kv("account")) {
 function toAccount(row, email) {
   const paidUntil = [row.paid_until, row.polar_paid_until].filter(Boolean).sort((a, b) => Date.parse(b) - Date.parse(a))[0] || null;
   const plan = Date.parse(row.polar_paid_until) > Date.now() ? "paid" : row.plan;
-  return { userId: row.id, email: row.email || email, name: row.name, school: row.school, plan, trialStartedAt: row.trial_started_at, trialEnds: row.trial_ends, trialCancels: row.polar_trial_cancels, paidUntil, polarPaidUntil: row.polar_paid_until, polarCustomer: Boolean(row.polar_customer_id), checkedAt: new Date().toISOString() };
+  return { userId: row.id, email: row.email || email, name: row.name, school: row.school, plan, trialStartedAt: row.trial_started_at, trialEnds: row.trial_ends, trialCancels: row.polar_trial_cancels, complimentary: row.complimentary === true, paidUntil, polarPaidUntil: row.polar_paid_until, polarCustomer: Boolean(row.polar_customer_id), checkedAt: new Date().toISOString() };
 }
 
 export async function polarBilling(manage = false, upgrade = false) {
@@ -157,7 +159,7 @@ async function emailFeedback(kind, body, app, email) {
         replyto: email,
         Kind: kind,
         Teacher: who,
-        Plan: a.plan === "trial" ? `Free trial until ${(a.trialEnds || "").slice(0, 10)}` : a.plan === "paid" ? `Paid until ${(a.paidUntil || "").slice(0, 10)}` : a.plan || "",
+        Plan: a.complimentary ? "Complimentary" : a.plan === "trial" ? `Free trial until ${(a.trialEnds || "").slice(0, 10)}` : a.plan === "paid" ? `Paid until ${(a.paidUntil || "").slice(0, 10)}` : a.plan === "free" ? "Basic" : a.plan || "",
         Version: app || "",
         message: body,
       }),

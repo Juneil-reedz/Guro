@@ -18,10 +18,10 @@ async function load() {
   T = t.data; F = f.data || [];
 }
 function status(t) {
-  if (t.plan === "free") return '<span class="tag ok">Free</span>';
+  if (t.plan === "comp") return '<span class="tag ok">Complimentary</span>';
   if (t.paid_until && new Date(t.paid_until) > new Date()) return `<span class="tag ok">Paid to ${day(t.paid_until)}</span>`;
-  if (new Date(t.trial_ends) > new Date()) return `<span class="tag warn">Trial to ${day(t.trial_ends)}</span>`;
-  return '<span class="tag bad">Ended</span>';
+  if (t.plan === "trial" && new Date(t.trial_ends) > new Date()) return `<span class="tag warn">Trial to ${day(t.trial_ends)}</span>`;
+  return '<span class="tag">Basic</span>';
 }
 function render() {
   const paying = T.filter((t) => t.plan === "paid" && t.paid_until && new Date(t.paid_until) > new Date()).length;
@@ -30,7 +30,7 @@ function render() {
   <div class="row" style="gap:14px"><div class="card" style="flex:1"><div class="mute small">Teachers</div><div class="big" style="font-size:32px">${T.length}</div></div><div class="card" style="flex:1"><div class="mute small">Paying</div><div class="big" style="font-size:32px">${paying}</div><div class="small mute">₱${(paying * PRICE_MONTHLY).toLocaleString()} a month</div></div><div class="card" style="flex:1"><div class="mute small">On trial</div><div class="big" style="font-size:32px">${T.filter((t) => t.plan === "trial" && new Date(t.trial_ends) > new Date()).length}</div></div></div>
   <div class="card"><h2>Teachers</h2><div class="scroll" style="margin-top:10px"><table><tr><th>Teacher</th><th>School</th><th>Status</th><th class="num">Classes</th><th class="num">Students on app</th><th>Joined</th><th>Note</th><th></th></tr>
   ${T.map((t) => `<tr><td><b>${esc(t.name || "—")}</b><div class="small mute">${esc(t.email)}</div></td><td>${esc(t.school)}</td><td>${status(t)}</td><td class="num">${t.classes}</td><td class="num">${t.students}</td><td class="small">${day(t.created_at)}</td><td class="small">${esc(t.note)}</td>
-   <td><div class="row" style="flex-wrap:nowrap"><select data-months="${t.id}" style="width:auto;min-height:36px"><option value="1">+1 month</option><option value="3">+3 months</option><option value="6">+6 months</option><option value="12">+12 months</option></select><button class="btn sm pri" data-act="paid" data-id="${t.id}">Add</button><button class="btn sm" data-act="free" data-id="${t.id}">${t.plan === "free" ? "Make trial" : "Make free"}</button></div></td></tr>`).join("") || '<tr><td colspan="8" class="empty">No teachers yet.</td></tr>'}</table></div></div>
+   <td><div class="row" style="flex-wrap:nowrap"><select data-months="${t.id}" style="width:auto;min-height:36px"><option value="1">+1 month</option><option value="3">+3 months</option><option value="6">+6 months</option><option value="12">+12 months</option></select><button class="btn sm pri" data-act="paid" data-id="${t.id}">Add</button><button class="btn sm" data-act="comp" data-id="${t.id}">${t.plan === "comp" ? "End complimentary" : "Make complimentary"}</button></div></td></tr>`).join("") || '<tr><td colspan="8" class="empty">No teachers yet.</td></tr>'}</table></div></div>
   <div class="card"><h2>Payments and feedback</h2><p class="small mute">${open.length} not yet handled.</p><div class="list" style="margin-top:10px">${F.map((f) => `<div class="row between" style="padding:12px 0;${f.done ? "opacity:.5" : ""}"><div style="flex:1;min-width:240px"><span class="tag ${f.kind === "Payment" ? "warn" : "blue"}">${esc(f.kind)}</span> <b>${esc(f.email)}</b> <span class="small mute">${day(f.created_at)} · ${esc(f.app)}</span><div style="margin-top:4px;white-space:pre-wrap">${esc(f.body)}</div></div>${f.done ? "" : `<button class="btn sm" data-act="done" data-id="${f.id}">Mark handled</button>`}</div>`).join("") || '<p class="empty">Nothing yet.</p>'}</div></div></div>`;
 }
 function login(msg = "") {
@@ -42,7 +42,7 @@ document.addEventListener("click", async (e) => {
   try {
     if (d.act === "out") { await sb.auth.signOut(); return login(); }
     if (d.act === "paid") { const m = +document.querySelector(`[data-months="${d.id}"]`).value; const note = prompt("Note (e.g. GCash reference)", "") ?? ""; const { error } = await sb.rpc("admin_set_plan", { p_teacher: d.id, p_plan: "paid", p_months: m, p_note: note || null }); if (error) throw error; await load(); render(); return notify("ok", `${m} month${m > 1 ? "s" : ""} added`); }
-    if (d.act === "free") { const t0 = T.find((x) => x.id === d.id); const { error } = await sb.rpc("admin_set_plan", { p_teacher: d.id, p_plan: t0.plan === "free" ? "trial" : "free", p_months: 0, p_note: null }); if (error) throw error; await load(); render(); return notify("ok", t0.plan === "free" ? "Back to trial" : "Account is now free"); }
+    if (d.act === "comp") { const on = T.find((x) => x.id === d.id).plan !== "comp"; const { error } = await sb.rpc("admin_set_complimentary", { p_teacher: d.id, p_on: on, p_note: null }); if (error) throw error; await load(); render(); return notify("ok", on ? "Student features are now free for this teacher" : "Complimentary access ended"); }
     if (d.act === "done") { const { error } = await sb.from("feedback").update({ done: true }).eq("id", d.id); if (error) throw error; await load(); render(); return notify("ok", "Marked as handled"); }
   } catch (x) { notify("err", "That didn't work", x.message); }
 });

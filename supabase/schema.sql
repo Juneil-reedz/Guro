@@ -34,10 +34,30 @@ create table if not exists public.teachers (
   trial_started_at timestamptz,
   trial_ends timestamptz,
   paid_until timestamptz,
+  complimentary boolean not null default false,
   note text not null default '',
   created_at timestamptz not null default now(),
   last_seen timestamptz
 );
+
+-- One-time upgrade from Pandu 1.0.7 and earlier. It runs only on the first run of this schema after that version.
+-- Before E-Pandu, plan 'free' meant the administrator gave the account free access, and every new account got an
+-- automatic 30-day trial. Keep both: free accounts become complimentary, and trials already running end on their
+-- original date. Without this, those teachers' students would lose access as soon as the schema is applied.
+do $$
+declare legacy boolean;
+begin
+  if exists (select 1 from information_schema.columns
+             where table_schema = 'public' and table_name = 'teachers' and column_name = 'complimentary') then return; end if;
+  legacy := not exists (select 1 from information_schema.columns
+                        where table_schema = 'public' and table_name = 'teachers' and column_name = 'trial_started_at');
+  alter table public.teachers add column complimentary boolean not null default false;
+  if legacy then
+    update public.teachers set complimentary = true where plan = 'free';
+    alter table public.teachers add column trial_started_at timestamptz;
+    update public.teachers set trial_started_at = created_at where plan = 'trial' and trial_ends > now();
+  end if;
+end $$;
 
 alter table public.teachers add column if not exists polar_customer_id text;
 alter table public.teachers add column if not exists polar_paid_until timestamptz;
@@ -56,7 +76,8 @@ create or replace function public.teacher_active(t uuid) returns boolean
 language sql stable security definer set search_path = public as $$
   select exists (
     select 1 from public.teachers x where x.id = t
-      and ((x.plan <> 'free' and x.trial_started_at is not null and x.trial_ends > now()) or greatest(x.paid_until, x.polar_paid_until) > now())
+      and (x.complimentary or (x.plan <> 'free' and x.trial_started_at is not null and x.trial_ends > now())
+        or greatest(x.paid_until, x.polar_paid_until) > now())
   );
 $$;
 
@@ -443,7 +464,7 @@ begin
   if not public.is_admin() then raise exception 'Only the administrator can see this.'; end if;
   return query
     select t.id, t.email, t.name, t.school,
-      case when t.polar_paid_until > now() then 'paid' else t.plan end,
+      case when t.complimentary then 'comp' when t.polar_paid_until > now() then 'paid' else t.plan end,
       t.trial_ends, greatest(t.paid_until, t.polar_paid_until), public.teacher_active(t.id),
       (select count(*) from public.classes c where c.teacher_id = t.id and not c.archived),
       (select count(*) from public.roster r join public.classes c on c.id = r.class_id where c.teacher_id = t.id and r.student_user is not null),
@@ -463,6 +484,18 @@ begin
     paid_until = case when p_plan = 'paid' and p_months > 0
       then greatest(now(), coalesce(paid_until, now())) + make_interval(months => p_months) else paid_until end,
     note = coalesce(p_note, note)
+  where id = p_teacher returning * into r;
+  if not found then raise exception 'Teacher not found.'; end if;
+  return r;
+end $$;
+
+-- Gives or removes free access chosen by the administrator. It is separate from Basic, trials and payments.
+create or replace function public.admin_set_complimentary(p_teacher uuid, p_on boolean, p_note text default null) returns public.teachers
+language plpgsql security definer set search_path = public as $$
+declare r public.teachers;
+begin
+  if not public.is_admin() then raise exception 'Only the administrator can change plans.'; end if;
+  update public.teachers set complimentary = coalesce(p_on, false), note = coalesce(p_note, note)
   where id = p_teacher returning * into r;
   if not found then raise exception 'Teacher not found.'; end if;
   return r;
@@ -629,4 +662,4 @@ do $$ begin
 end $$;
 
 grant execute on function public.ensure_teacher(text, text), public.join_class(text, text), public.my_pending(), public.teacher_student_photos(timestamptz), public.class_photos(uuid), public.save_push_sub(text, text, text), public.admin_teachers(),
-  public.admin_set_plan(uuid, text, int, text), public.teacher_active(uuid), public.is_admin() to authenticated;
+  public.admin_set_plan(uuid, text, int, text), public.admin_set_complimentary(uuid, boolean, text), public.teacher_active(uuid), public.is_admin() to authenticated;

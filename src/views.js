@@ -3,7 +3,7 @@
 import { esc, icon, hm, mins, days1, dayName, fmtDate, fmtTime, ago, bytes, todayISO, DAYS } from "./ui.js";
 import { all, byId, ofClass, kv } from "./db.js";
 import { compPct, termPct, transmute, passing, missingCount, attendanceOf, atRisk, finalPct, TERMS, DEFAULT_TRANS, PERIOD_SETS, termsOf, lastTerm, periodWeights } from "./grades.js";
-import { accountActive, canStartTrial, trialActive, daysLeft, SYNC, classShared } from "./cloud.js";
+import { accountActive, canStartTrial, cardTrial, trialActive, daysLeft, SYNC, classShared } from "./cloud.js";
 import { STUDENT_SITE, PRICE_MONTHLY } from "./shared/config.js";
 
 export const MARK = `<svg viewBox="0 0 32 32" fill="none" stroke="#1e3d36" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8c4-2 8-2 12 1 4-3 8-3 12-1v17c-4-2-8-2-12 1-4-3-8-3-12-1z"/><path d="M16 9v17"/></svg>`;
@@ -387,7 +387,7 @@ function classProgress() {
 export function account(info) {
   const acc = kv("account") || {}, active = accountActive(acc), left = daysLeft(acc);
   const subscribed = Date.parse(acc.paidUntil) > Date.now();
-  const planText = subscribed ? `Paid through ${fmtDate(acc.paidUntil, { month: "long", day: "numeric", year: "numeric" })}` : active ? `Free trial · ${left} day${left === 1 ? "" : "s"} left` : "Basic";
+  const planText = acc.complimentary ? "Complimentary" : subscribed ? `Paid through ${fmtDate(acc.paidUntil, { month: "long", day: "numeric", year: "numeric" })}` : active ? `Free trial · ${left} day${left === 1 ? "" : "s"} left` : "Basic";
   return head("Account", "Your profile, subscription, backups and the app.") + `<div class="g2"><div style="display:grid;gap:24px">
    <div class="card pcard"><div class="row" style="gap:20px;flex-wrap:nowrap"><div class="pav"><div class="av xl">${myFace()}</div><label class="camera" title="Change photo">${icon("cam")}<input type="file" accept="image/*" id="tphoto"></label></div><div><h2>${esc(acc.name || "Your profile")}</h2><p class="mute">${esc(acc.school || "")}${acc.school ? " · " : ""}${esc(acc.email || "")}</p><div class="row" style="margin-top:10px"><label class="btn sm">${icon("cam")} ${acc.photo ? "Change photo" : "Add a photo"}<input type="file" accept="image/*" id="tphoto2" hidden></label>${acc.photo ? '<button class="btn sm" data-act="trmphoto">Remove</button>' : ""}</div></div></div>
     <p class="note" style="margin-top:12px">Your name and photo show to your students on class cards, announcements and chat.</p>
@@ -396,8 +396,8 @@ export function account(info) {
     <div class="setrow"><span>Password</span><button class="btn sm" data-act="tpwform">Change password</button></div></div>
    <div class="card ${active ? "" : "tint"}"><div class="row between"><h2>Subscription</h2><span class="tag ${active ? (acc.plan === "trial" ? "warn" : "ok") : "bad"}">${planText}</span></div>
     <div class="g2"><div><h3>Basic · ₱0</h3><p>Gradebooks, attendance, lessons, schedules, reports, and backups stay on this computer.</p></div><div><h3>Subscription · ₱${PRICE_MONTHLY}/month</h3><p>Share selected classes, publish grades and materials, receive assignments, and message students.</p></div></div>
-    ${trialActive(acc) ? `<p>${acc.trialCancels ? `Your trial ends on ${fmtDate(acc.trialEnds)} without a charge.` : `Your saved card will be charged ₱${PRICE_MONTHLY} on ${fmtDate(acc.trialEnds)}, then monthly unless you cancel.`}</p>` : ""}
-    <div class="row" style="margin-top:12px">${!subscribed && !trialActive(acc) ? `<button class="btn pri" data-act="subscribe">${canStartTrial(acc) ? "Subscribe · Start free trial" : "Subscribe with Polar"}</button>` : ""}${acc.polarCustomer ? '<button class="btn" data-act="manage-billing">Manage Polar subscription</button>' : ""}<button class="btn" data-act="check-subscription">Check subscription</button></div>
+    ${acc.complimentary ? "<p>Student features are included with your account at no charge.</p>" : cardTrial(acc) ? `<p>${acc.trialCancels ? `Your trial ends on ${fmtDate(acc.trialEnds)} without a charge.` : `Your saved card will be charged ₱${PRICE_MONTHLY} on ${fmtDate(acc.trialEnds)}, then monthly unless you cancel.`}</p>` : trialActive(acc) ? `<p>Your free trial ends on ${fmtDate(acc.trialEnds)}. Nothing is charged. Subscribe before then to keep student features.</p>` : ""}
+    <div class="row" style="margin-top:12px">${!acc.complimentary && !subscribed && !cardTrial(acc) ? `<button class="btn pri" data-act="subscribe">${canStartTrial(acc) ? "Subscribe · Start free trial" : "Subscribe with Polar"}</button>` : ""}${acc.polarCustomer ? '<button class="btn" data-act="manage-billing">Manage Polar subscription</button>' : ""}<button class="btn" data-act="check-subscription">Check subscription</button></div>
     <p class="small mute">Return to E-Pandu after paying. Student features unlock when Polar confirms payment.</p>
     <details style="margin-top:14px"><summary>Pay through GCash or bank transfer</summary><p class="small mute">Ask for the account details, then send your payment reference for review.</p>
     <div class="form" style="margin-top:14px"><label>Months<select id="pay_m">${[1, 3, 6, 12].map((m) => `<option value="${m}">${m} month${m > 1 ? "s" : ""} · ₱${(m * PRICE_MONTHLY).toLocaleString()}</option>`).join("")}</select></label><label>Payment reference no.<input id="pay_ref" placeholder="e.g. 1009 876 543210"></label></div>
