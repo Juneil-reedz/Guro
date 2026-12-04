@@ -1,3 +1,9 @@
+## E-Pandu 1.0.10
+
+- The student app has a new address: https://e-pandu.vercel.app. Class invitations and links from E-Pandu use it. The old address keeps working.
+
+**Download:** Choose `E-Pandu_1.0.10_x64-setup.exe` or the MSI. Existing installations can check for updates from the Account screen.
+
 ## E-Pandu 1.0.9
 
 - Every chat is end-to-end encrypted: private chats with students, class chats and student group chats. Messages are encrypted on the sender's device, so only the people in a chat can read them.
@@ -7,7 +13,6 @@
 - The administrator page can search and filter teachers, give a fresh free trial, move a teacher to Basic and keep notes.
 - Security fixes for the database: nothing can be called without signing in.
 
-**Download:** Choose `E-Pandu_1.0.9_x64-setup.exe` or the MSI. Existing installations can check for updates from the Account screen.
 
 ## E-Pandu 1.0.8
 

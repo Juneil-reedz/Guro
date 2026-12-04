@@ -666,7 +666,7 @@ begin
   end if;
   if payload is not null then
     begin
-      perform net.http_post(url := 'https://guro-virid.vercel.app/api/notify', body := payload, headers := '{"Content-Type": "application/json"}'::jsonb);
+      perform net.http_post(url := 'https://e-pandu.vercel.app/api/notify', body := payload, headers := '{"Content-Type": "application/json"}'::jsonb);
     exception when others then null;
     end;
   end if;

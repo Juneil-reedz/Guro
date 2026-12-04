@@ -2,7 +2,7 @@
 // The publishable key is meant to be public: what each person can see is decided by the database rules (supabase/schema.sql).
 export const LIVE_SUPABASE_URL = "https://nnncvycvyrjpxeszspvg.supabase.co";
 const liveSupabaseKey = "sb_publishable_tuSftoYI2VpyNawC5vMaFQ_PJRH4qzL";
-const liveStudentSite = "https://guro-virid.vercel.app/";
+const liveStudentSite = "https://e-pandu.vercel.app/";
 const env = import.meta.env;
 const sandbox = env?.VITE_PANDU_SANDBOX === "1";
 if (sandbox && (!env.VITE_PANDU_SUPABASE_URL || !env.VITE_PANDU_SUPABASE_KEY || !env.VITE_PANDU_SITE ||
