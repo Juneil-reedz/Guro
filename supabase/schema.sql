@@ -64,6 +64,9 @@ alter table public.teachers add column if not exists polar_paid_until timestampt
 alter table public.teachers add column if not exists polar_state_at timestamptz;
 alter table public.teachers add column if not exists trial_started_at timestamptz;
 alter table public.teachers add column if not exists polar_trial_cancels boolean not null default false;
+-- When a teacher subscribes during the free trial, Polar holds the first charge until the trial ends.
+-- That Polar trial is kept here, apart from the E-Pandu trial in trial_started_at and trial_ends.
+alter table public.teachers add column if not exists polar_trial_ends timestamptz;
 alter table public.teachers add column if not exists trial_reminder_sent_at timestamptz;
 alter table public.teachers alter column plan set default 'free';
 alter table public.teachers alter column trial_ends drop default;
@@ -77,7 +80,7 @@ language sql stable security definer set search_path = public as $$
   select exists (
     select 1 from public.teachers x where x.id = t
       and (x.complimentary or (x.plan <> 'free' and x.trial_started_at is not null and x.trial_ends > now())
-        or greatest(x.paid_until, x.polar_paid_until) > now())
+        or greatest(x.paid_until, x.polar_paid_until, x.polar_trial_ends) > now())
   );
 $$;
 
@@ -87,8 +90,10 @@ language plpgsql security definer set search_path = public as $$
 declare r public.teachers;
 begin
   if auth.uid() is null then raise exception 'Please sign in first.'; end if;
-  insert into public.teachers (id, email, name, school)
-  values (auth.uid(), coalesce(auth.jwt() ->> 'email', ''), coalesce(p_name, ''), coalesce(p_school, ''))
+  -- Every new teacher gets the 30-day free trial at sign-up, without a card. After it, Basic stays free.
+  insert into public.teachers (id, email, name, school, plan, trial_started_at, trial_ends)
+  values (auth.uid(), coalesce(auth.jwt() ->> 'email', ''), coalesce(p_name, ''), coalesce(p_school, ''),
+          'trial', now(), now() + interval '30 days')
   on conflict (id) do update
     set name = case when coalesce(excluded.name, '') <> '' then excluded.name else teachers.name end,
         school = case when coalesce(excluded.school, '') <> '' then excluded.school else teachers.school end,
@@ -107,11 +112,10 @@ begin
     polar_customer_id = case when p_paid_until is not null or p_trial_end is not null then p_customer else polar_customer_id end,
     polar_state_at = p_observed,
     polar_paid_until = p_paid_until,
-    trial_started_at = coalesce(trial_started_at, p_trial_start),
-    trial_ends = p_trial_end,
-    polar_trial_cancels = coalesce(p_trial_cancels, false),
-    plan = case when p_trial_end is not null and plan = 'free' then 'trial'
-      when p_trial_end is null and plan = 'trial' then 'free' else plan end
+    -- Polar never shortens or replaces the E-Pandu trial: an abandoned checkout or a cancelled subscription
+    -- leaves the free days the teacher already has.
+    polar_trial_ends = p_trial_end,
+    polar_trial_cancels = coalesce(p_trial_cancels, false)
   where id = p_teacher and (polar_state_at is null or polar_state_at < p_observed);
 end $$;
 revoke execute on function public.apply_polar_teacher_state(uuid, text, timestamptz, timestamptz, timestamptz, timestamptz, boolean) from public, anon, authenticated;

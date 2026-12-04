@@ -24,12 +24,12 @@ function friendly(e) {
 export function accountActive(acc = kv("account")) {
   if (!acc) return false;
   const now = Date.now();
-  return acc.complimentary === true || trialActive(acc, now) || Date.parse(acc.paidUntil) > now;
+  return acc.complimentary === true || trialActive(acc, now) || Date.parse(acc.paidUntil) > now || Date.parse(acc.polarTrialEnds) > now;
 }
 export const trialActive = (acc, now = Date.now()) => Boolean(acc?.plan !== "free" && acc?.trialStartedAt && Date.parse(acc.trialEnds) > now);
-export const canStartTrial = (acc) => Boolean(acc && !acc.complimentary && !acc.trialStartedAt && !acc.paidUntil && !acc.polarCustomer && acc.plan !== "paid");
-// Trials started through Polar checkout have a saved card. Trials from Pandu 1.0.7 and earlier don't: nothing is charged when they end.
-export const cardTrial = (acc) => trialActive(acc) && acc.polarCustomer === true;
+// Every teacher gets the free trial at sign-up without a card. A teacher who subscribes during it has a card saved,
+// and Polar holds the first charge until the trial ends.
+export const cardTrial = (acc, now = Date.now()) => Date.parse(acc?.polarTrialEnds) > now;
 export function daysLeft(acc = kv("account")) {
   if (!acc) return null;
   const end = Math.max(acc.trialStartedAt && acc.plan !== "free" ? Date.parse(acc.trialEnds) || 0 : 0, Date.parse(acc.paidUntil) || 0);
@@ -40,7 +40,7 @@ export function daysLeft(acc = kv("account")) {
 function toAccount(row, email) {
   const paidUntil = [row.paid_until, row.polar_paid_until].filter(Boolean).sort((a, b) => Date.parse(b) - Date.parse(a))[0] || null;
   const plan = Date.parse(row.polar_paid_until) > Date.now() ? "paid" : row.plan;
-  return { userId: row.id, email: row.email || email, name: row.name, school: row.school, plan, trialStartedAt: row.trial_started_at, trialEnds: row.trial_ends, trialCancels: row.polar_trial_cancels, complimentary: row.complimentary === true, paidUntil, polarPaidUntil: row.polar_paid_until, polarCustomer: Boolean(row.polar_customer_id), checkedAt: new Date().toISOString() };
+  return { userId: row.id, email: row.email || email, name: row.name, school: row.school, plan, trialStartedAt: row.trial_started_at, trialEnds: row.trial_ends, polarTrialEnds: row.polar_trial_ends, trialCancels: row.polar_trial_cancels, complimentary: row.complimentary === true, paidUntil, polarPaidUntil: row.polar_paid_until, polarCustomer: Boolean(row.polar_customer_id), checkedAt: new Date().toISOString() };
 }
 
 export async function polarBilling(manage = false, upgrade = false) {

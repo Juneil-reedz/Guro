@@ -5,7 +5,7 @@ import "@fontsource/lexend/700.css";
 import "./styles.css";
 import { $, esc, icon, notify, fail, busy, flag, loading, openM, closeM, confirmBox, uid, val, sleep, todayISO, fmtDate, errText, hm } from "./ui.js";
 import { call, load, save, saveMany, remove, all, byId, ofClass, kv, kvSet, isDesktop, openPath, openUrl, D } from "./db.js";
-import { sb, SYNC, syncNow, signIn, signUp, signOut, resetPassword, resendConfirmation, disconnectStudent, approveStudents, changePassword, accountActive, trialActive, canStartTrial, cardTrial, daysLeft, updateProfile, sendFeedback, fileUrl, downloadTo, polarBilling, classShared, deleteSharedClass } from "./cloud.js";
+import { sb, SYNC, syncNow, signIn, signUp, signOut, resetPassword, resendConfirmation, disconnectStudent, approveStudents, changePassword, accountActive, trialActive, cardTrial, daysLeft, updateProfile, sendFeedback, fileUrl, downloadTo, polarBilling, classShared, deleteSharedClass } from "./cloud.js";
 import { defaultComps, DEFAULT_TRANS, TERMS, PERIOD_SETS, termsOf, lastTerm, periodWeights, termPct, transmute, compPct, finalPct, attendanceOf, atRisk, passing, snapshot } from "./grades.js";
 import * as V from "./views.js";
 import { S, MARK, classes, students, scoresOf, attOf } from "./views.js";
@@ -56,7 +56,7 @@ function banner() {
   const left = daysLeft(acc);
   const renewalDays = Math.ceil((Date.parse(acc.polarPaidUntil) - Date.now()) / 86400000);
   if (renewalDays > 0 && renewalDays <= 7) return `<div class="banner"><div><b>Payment due in ${renewalDays} day${renewalDays === 1 ? "" : "s"}</b><div class="small">Keep your payment method current to keep shared classes online.</div></div><a class="btn sm" href="#account">Manage payment</a></div>`;
-  if (trialActive(acc) && !(Date.parse(acc.paidUntil) > Date.now()) && left <= 7) return `<div class="banner"><div><b>${left} day${left === 1 ? "" : "s"} left in your free trial</b><div class="small">${!cardTrial(acc) ? "Nothing is charged when it ends. Subscribe to keep sharing classes with students." : acc.trialCancels ? "Your trial is set to end without a charge. Basic stays available." : `Polar will charge ₱${PRICE_MONTHLY} to your saved card on ${fmtDate(acc.trialEnds)}. Cancel before then to avoid the charge. If payment fails, Basic stays available and student access pauses.`}</div></div><a class="btn sm" href="#account">Manage subscription</a></div>`;
+  if (trialActive(acc) && !(Date.parse(acc.paidUntil) > Date.now()) && left <= 7) return `<div class="banner"><div><b>${left} day${left === 1 ? "" : "s"} left in your free trial</b><div class="small">${!cardTrial(acc) ? "Nothing is charged. Subscribe to keep sharing classes with students. Your first payment is on the day the trial ends." : acc.trialCancels ? "Your subscription is cancelled, so nothing is charged. Basic stays available." : `Polar will charge ₱${PRICE_MONTHLY} to your saved card on ${fmtDate(acc.polarTrialEnds)}. Cancel before then to avoid the charge. If payment fails, Basic stays available and student access pauses.`}</div></div><a class="btn sm ${cardTrial(acc) ? "" : "pri"}" href="#account">${cardTrial(acc) ? "Manage subscription" : "Subscribe"}</a></div>`;
   return "";
 }
 
@@ -102,8 +102,7 @@ new MutationObserver(() => paintCrowns($("sheet"))).observe($("sheet"), { childL
 
 function requireSubscription() {
   if (accountActive()) return true;
-  const trial = canStartTrial(kv("account"));
-  openM(`<h2>Unlock student features</h2><p>Share classes, publish grades and materials, accept assignments, and message students. ${trial ? `Set up a card in Polar to start your 30-day trial. The card is charged ₱${PRICE_MONTHLY}/month after the trial unless you cancel before it ends.` : `The subscription is ₱${PRICE_MONTHLY}/month.`}</p><div class="row"><button class="btn pri" data-act="subscribe">${trial ? "Subscribe · Start free trial" : "Subscribe with Polar"}</button><button class="btn" data-act="close">Keep using Basic</button></div>`, true);
+  openM(`<h2>Unlock student features</h2><p>Your free trial has ended. Subscribe to share classes, publish grades and materials, accept assignments, and message students again. It's ₱${PRICE_MONTHLY}/month, and you can cancel any time. Your gradebooks, attendance and reports stay free in Basic.</p><div class="row"><button class="btn pri" data-act="subscribe">Subscribe · ₱${PRICE_MONTHLY}/month</button><button class="btn" data-act="close">Keep using Basic</button></div>`, true);
   return false;
 }
 

@@ -1,5 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
-import { PRICE_MONTHLY, TRIAL_DAYS, STUDENT_SITE, LIVE_SUPABASE_URL } from "../src/shared/config.js";
+import { PRICE_MONTHLY, STUDENT_SITE, LIVE_SUPABASE_URL } from "../src/shared/config.js";
 
 export default async function handler(req, res) {
   res.setHeader("Access-Control-Allow-Origin", "*");
@@ -13,7 +13,6 @@ export default async function handler(req, res) {
   const bearer = req.headers.authorization?.match(/^Bearer (\S+)$/i)?.[1];
   if (!bearer) return res.status(401).json({ error: "Sign in to E-Pandu first." });
   const sandbox = process.env.POLAR_ENV === "sandbox";
-  const upgrade = req.query?.action === "upgrade";
   const database = process.env.POLAR_SUPABASE_URL || LIVE_SUPABASE_URL;
   const site = sandbox ? process.env.VITE_PANDU_SITE : STUDENT_SITE;
   if (sandbox && (!process.env.POLAR_SUPABASE_URL || !site ||
@@ -40,19 +39,18 @@ export default async function handler(req, res) {
     const customer = state.ok ? await state.json() : null;
     const subscribed = customer?.active_subscriptions?.some((s) => s.product_id === product);
     const manage = req.query?.action === "manage" || subscribed;
-    const trial = !manage && teacher.plan !== "paid" && !teacher.trial_started_at && !teacher.paid_until && !teacher.polar_paid_until && !teacher.polar_customer_id;
     if (manage && !customer) return res.status(404).json({ error: "No Polar billing account was found." });
-    if (trial && !upgrade) return res.status(409).json({ error: "Choose Subscribe in E-Pandu to start your trial." });
-    if (!manage && !upgrade && teacher.plan !== "free" && teacher.trial_started_at && Date.parse(teacher.trial_ends) > Date.now()) {
-      return res.status(409).json({ error: "Your free trial is active. You can subscribe when it ends." });
-    }
+    // Every teacher gets the 30-day trial at sign-up, without a card. Subscribing during it keeps the remaining
+    // free days: Polar holds the first charge until the trial ends (rounded up to whole days, never earlier).
+    const trialLeft = teacher.plan !== "free" && teacher.trial_started_at ? Date.parse(teacher.trial_ends) - Date.now() : 0;
+    const holdDays = !manage && trialLeft > 0 ? Math.ceil(trialLeft / 86_400_000) : 0;
     if (!manage && Date.parse(teacher.paid_until) > Date.now()) {
       return res.status(409).json({ error: "Your current manually paid period is still active. You can subscribe when it ends." });
     }
     const body = manage ? { external_customer_id: user.id, return_url: site } : {
       products: [product], external_customer_id: user.id, customer_email: user.email,
-      currency: "php", allow_trial: trial, allow_discount_codes: false,
-      ...(trial ? { trial_interval: "day", trial_interval_count: TRIAL_DAYS } : {}),
+      currency: "php", allow_trial: holdDays > 0, allow_discount_codes: false,
+      ...(holdDays > 0 ? { trial_interval: "day", trial_interval_count: holdDays } : {}),
       success_url: new URL("/api/polar-return", site).href,
     };
     const response = await fetch(api + (manage ? "/v1/customer-sessions/" : "/v1/checkouts/"), {
@@ -64,8 +62,8 @@ export default async function handler(req, res) {
         session.product?.recurring_interval !== "month" || session.product?.recurring_interval_count !== 1)) {
       return res.status(503).json({ error: "The Polar product must be configured at ₱299 per month, tax included." });
     }
-    if (trial && (session.active_trial_interval !== "day" || session.active_trial_interval_count !== TRIAL_DAYS || session.is_payment_setup_required !== true)) {
-      return res.status(503).json({ error: "Polar couldn't confirm the 30-day trial and card setup. No checkout was opened." });
+    if (holdDays > 0 && (session.active_trial_interval !== "day" || session.active_trial_interval_count !== holdDays || session.is_payment_setup_required !== true)) {
+      return res.status(503).json({ error: "Polar couldn't hold your first charge until your free trial ends, so no checkout was opened. You can subscribe when the trial ends." });
     }
     return res.status(200).json({ url: manage ? session.customer_portal_url : session.url });
   } catch (error) {

@@ -15,13 +15,41 @@ set role authenticated;
 select pg_temp.as_user('00000000-0000-0000-0000-00000000000a', 'teacher@a.com');
 select plan from public.ensure_teacher('Teacher A', 'School A');
 do $$ begin
-  if public.teacher_active(auth.uid()) then raise exception 'FAIL: signup activated a trial'; end if;
+  -- Sign-up starts the 30-day free trial without a card.
+  if not public.teacher_active(auth.uid()) then raise exception 'FAIL: signup did not start the free trial'; end if;
+  if (select abs(extract(epoch from (trial_ends - now() - interval '30 days'))) from public.teachers where id = auth.uid()) > 60
+    then raise exception 'FAIL: free trial is not 30 days'; end if;
+end $$;
+-- Signing in again doesn't restart the trial, and a teacher can't change their own trial date.
+reset role;
+update public.teachers set trial_ends = now() + interval '3 days' where email = 'teacher@a.com';
+set role authenticated;
+select public.ensure_teacher('Teacher A', 'School A') is not null;
+update public.teachers set trial_ends = now() + interval '1 year' where id = auth.uid();
+do $$ begin
+  if (select trial_ends > now() + interval '4 days' from public.teachers where id = auth.uid()) then raise exception 'FAIL: trial was restarted or extended'; end if;
+end $$;
+reset role;
+update public.teachers set trial_ends = now() + interval '30 days' where email = 'teacher@a.com';
+set role authenticated;
+do $$ begin
   begin perform public.apply_polar_teacher_state(auth.uid(), 'forged', now(), null, now(), now() + interval '30 days', false);
     raise exception 'FAIL: teacher granted own trial';
   exception when insufficient_privilege then null; end;
 end $$;
 reset role;
+-- An abandoned checkout or a cancelled subscription sends Polar state without a trial or payment.
+-- That must not end the E-Pandu trial the teacher already has.
+select public.apply_polar_teacher_state('00000000-0000-0000-0000-00000000000a', 'polar-test', now() - interval '1 minute', null, null, null, false);
+do $$ begin
+  if not public.teacher_active('00000000-0000-0000-0000-00000000000a') then raise exception 'FAIL: Polar state ended the free trial'; end if;
+end $$;
+-- Subscribing during the trial: Polar holds the first charge until the trial ends.
 select public.apply_polar_teacher_state('00000000-0000-0000-0000-00000000000a', 'polar-test', now(), null, now(), now() + interval '30 days', false);
+do $$ begin
+  if (select polar_trial_ends is null or plan <> 'trial' from public.teachers where email = 'teacher@a.com')
+    then raise exception 'FAIL: Polar trial not recorded apart from the free trial'; end if;
+end $$;
 set role authenticated;
 insert into public.classes (id, code, title, join_code) values ('10000000-0000-0000-0000-000000000001', 'IT 213', 'DSA', '7KQ-24M');
 insert into public.roster (id, class_id, student_no, name) values
@@ -116,7 +144,7 @@ do $$ begin if (select score from public.submissions) <> 45 then raise exception
 -- Admin tools: teacher can't use them; admin can, and an expired trial blocks the teacher's changes.
 do $$ begin begin perform public.admin_teachers(); raise exception 'FAIL: teacher used admin tools'; exception when raise_exception then if sqlerrm like 'FAIL%' then raise; end if; end; end $$;
 reset role;
-update public.teachers set trial_ends = now() - interval '1 day' where email = 'teacher@a.com';
+update public.teachers set trial_ends = now() - interval '1 day', polar_trial_ends = null where email = 'teacher@a.com';
 set role authenticated;
 do $$ begin
   begin insert into public.posts (id, class_id, title) values (gen_random_uuid(), '10000000-0000-0000-0000-000000000001', 'x'); raise exception 'FAIL: expired trial still posts';
