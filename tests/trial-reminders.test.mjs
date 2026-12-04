@@ -36,6 +36,10 @@ test("trial reminder authenticates the job and sends the charge and cancellation
       return new Response(null, { status: 204 });
     }
     assert.equal(target.searchParams.get("polar_trial_cancels"), "eq.false");
+    // Card-free trials from earlier versions and complimentary accounts are never told they will be charged.
+    assert.equal(target.searchParams.get("polar_customer_id"), "not.is.null");
+    assert.equal(target.searchParams.get("complimentary"), "eq.false");
+    assert.equal(target.searchParams.getAll("or").length, 2);
     assert.deepEqual(target.searchParams.getAll("trial_ends").map((cutoff) => cutoff.split(".")[0]), ["gt", "lte"]);
     return Response.json(marked ? [] : [teacher]);
   });

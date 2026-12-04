@@ -14,7 +14,9 @@ export default async function handler(req, res) {
   const now = new Date();
   const deadline = new Date(now.getTime() + 7 * 86400_000);
   const { data, error } = await db.from("teachers").select("id,email,trial_started_at,trial_ends")
-    .eq("plan", "trial").not("trial_started_at", "is", null).eq("polar_trial_cancels", false)
+    // Only Polar trials have a saved card to charge. Trials from Pandu 1.0.7 and earlier end without a charge.
+    .eq("plan", "trial").not("trial_started_at", "is", null).not("polar_customer_id", "is", null)
+    .eq("polar_trial_cancels", false).eq("complimentary", false)
     .is("trial_reminder_sent_at", null).gt("trial_ends", now.toISOString()).lte("trial_ends", deadline.toISOString())
     .or(`polar_paid_until.is.null,polar_paid_until.lte.${now.toISOString()}`)
     .or(`paid_until.is.null,paid_until.lte.${now.toISOString()}`)
