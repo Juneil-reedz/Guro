@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import checkout from "../api/polar-checkout.js";
+import checkout, { productProblems } from "../api/polar-checkout.js";
 
 const DAY = 86_400_000;
 const USER = "00000000-0000-0000-0000-00000000000a";
@@ -87,4 +87,34 @@ test("complimentary accounts aren't sent to checkout", async (t) => {
   const { status, sent } = await run(t, { ...base, complimentary: true, plan: "free", trial_started_at: null, trial_ends: null });
   assert.equal(status, 409);
   assert.equal(sent, null);
+});
+
+test("a new checkout with no tax figured yet opens when the price includes tax or follows the default", async (t) => {
+  setEnv(t);
+  const teacher = { ...base, plan: "free", trial_started_at: null, trial_ends: null };
+  // As Polar answers before the buyer's country is known: tax_behavior null on the checkout.
+  for (const priceTax of [null, "inclusive"]) {
+    const { status, body } = await run(t, teacher, () => ({ tax_behavior: null, amount: 29900,
+      prices: { [process.env.POLAR_TEACHER_PRODUCT_ID]: [{ price_currency: "php", price_amount: 29900, tax_behavior: priceTax }] } }));
+    assert.equal(status, 200, JSON.stringify(body));
+  }
+});
+
+test("a wrong product setting is named in the error", async (t) => {
+  setEnv(t);
+  const teacher = { ...base, plan: "free", trial_started_at: null, trial_ends: null };
+  const { status, body } = await run(t, teacher, () => ({ tax_behavior: null,
+    prices: { [process.env.POLAR_TEACHER_PRODUCT_ID]: [{ price_currency: "php", price_amount: 29900, tax_behavior: "exclusive" }] } }));
+  assert.equal(status, 503);
+  assert.match(body.error, /tax behavior is "exclusive"; set it to Inclusive/);
+});
+
+test("each kind of wrong setting is described", () => {
+  const ok = { currency: "php", amount: 29900, tax_behavior: null, product: { recurring_interval: "month", recurring_interval_count: 1 } };
+  assert.deepEqual(productProblems(ok, "p"), []);
+  assert.match(productProblems({ ...ok, currency: "usd" }, "p")[0], /in USD, not PHP/);
+  assert.match(productProblems({ ...ok, amount: 49900 }, "p")[0], /499\.00, not 299\.00/);
+  assert.match(productProblems({ ...ok, tax_behavior: "exclusive" }, "p")[0], /Inclusive/);
+  assert.match(productProblems({ ...ok, product: { recurring_interval: "year", recurring_interval_count: 1 } }, "p")[0], /every 1 year/);
+  assert.match(productProblems({ ...ok, product: { recurring_interval: null } }, "p")[0], /isn't a monthly subscription/);
 });

@@ -58,9 +58,12 @@ export default async function handler(req, res) {
     });
     if (!response.ok) throw new Error("Polar could not start billing");
     const session = await response.json();
-    if (!manage && (session.currency?.toLowerCase() !== "php" || session.amount !== PRICE_MONTHLY * 100 || session.tax_behavior !== "inclusive" ||
-        session.product?.recurring_interval !== "month" || session.product?.recurring_interval_count !== 1)) {
-      return res.status(503).json({ error: "The Polar product must be configured at ₱299 per month, tax included." });
+    if (!manage) {
+      const problems = productProblems(session, product);
+      if (problems.length) {
+        console.error("Polar product settings:", problems.join("; "));
+        return res.status(503).json({ error: `The Polar product needs fixing: ${problems.join("; ")}.` });
+      }
     }
     if (holdDays > 0 && (session.active_trial_interval !== "day" || session.active_trial_interval_count !== holdDays || session.is_payment_setup_required !== true)) {
       return res.status(503).json({ error: "Polar couldn't hold your first charge until your free trial ends, so no checkout was opened. You can subscribe when the trial ends." });
@@ -70,4 +73,22 @@ export default async function handler(req, res) {
     console.error("Polar billing:", error.message);
     return res.status(502).json({ error: "Couldn't open Polar billing. Try again in a moment." });
   }
+}
+
+// What's wrong with the Polar product for a ₱299 monthly, tax-included subscription, in words for the administrator.
+// A new checkout has no tax figured yet (tax_behavior is null until the buyer's country is known), so the price's
+// own setting is used then; a price without one follows the organization's default, set to Inclusive in Polar.
+export function productProblems(session, productId) {
+  const problems = [];
+  const prices = session.prices?.[productId] || session.product?.prices || [];
+  const price = prices.find((p) => p.price_currency?.toLowerCase() === "php") || prices[0] || session.product_price || {};
+  const currency = (session.currency || price.price_currency || "").toLowerCase();
+  if (currency !== "php") problems.push(`the price is in ${currency.toUpperCase() || "no currency"}, not PHP`);
+  const amount = session.amount ?? price.price_amount;
+  if (amount !== PRICE_MONTHLY * 100) problems.push(`the price is ${amount == null ? "not a fixed amount" : (amount / 100).toFixed(2)}, not ${PRICE_MONTHLY}.00`);
+  const tax = session.tax_behavior ?? price.tax_behavior ?? null;
+  if (tax !== null && tax !== "inclusive") problems.push(`tax behavior is "${tax}"; set it to Inclusive so tax is included in the ₱${PRICE_MONTHLY}`);
+  const every = session.product?.recurring_interval, count = session.product?.recurring_interval_count;
+  if (every !== "month" || count !== 1) problems.push(every ? `it renews every ${count || 1} ${every}, not every month` : "it isn't a monthly subscription");
+  return problems;
 }
