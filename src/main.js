@@ -86,7 +86,7 @@ async function markRead() {
 
 /* ================= guards ================= */
 const CLASS_PAID_ACTIONS = new Set(["startmeet", "golive", "openlive", "copylive", "endlive", "tchatmenu", "msgstudent", "pub", "unpub", "attach", "post", "delpost", "openpostfile", "copyinvite", "newasg", "attachasg", "asgaddfiles", "openasgfile", "editasg", "saveasg", "delasg", "openwork", "downloadall", "sharefile"]);
-const PAID_ACTIONS = new Set([...CLASS_PAID_ACTIONS, "sync", "shareclass", "confirm-shareclass", "student-messages", "approve", "approveall", "deny", "unjoin", "tmsgmenu", "treply", "cancelcompose", "tcopy", "tedit", "tdel", "tfwd", "tfwdto", "send", "copysite", "opensite"]);
+const PAID_ACTIONS = new Set([...CLASS_PAID_ACTIONS, "sync", "shareclass", "confirm-shareclass", "student-messages", "approve", "approveall", "deny", "unjoin", "tmsgmenu", "treply", "cancelcompose", "tcopy", "tedit", "tdel", "tfwd", "tfwdto", "send"]);
 
 function paintCrowns(root) {
   const unlocked = accountActive();
@@ -597,8 +597,6 @@ async function action(act, t, d, e) {
     case "signout": return confirmBox("Sign out of E-Pandu?", "Your records stay on this computer. You need internet to sign in again.", "Sign out", async () => { await signOut(); showWelcome(); notify("info", "Signed out", "See you again!"); });
     case "sendpay": { const ref = val("pay_ref"); if (!ref) return flag("pay_ref", "Enter the payment reference number"); return busy(t, "Sending", async () => { await sendFeedback("Payment", `Payment for ${val("pay_m")} month(s), ₱${(+val("pay_m") * PRICE_MONTHLY).toLocaleString()}. Reference: ${ref}`, `E-Pandu ${INFO.version}`); $("pay_ref").value = ""; notify("ok", "Payment reference sent", "Your subscription is turned on once it's checked, usually within the day.", 7000); }); }
     case "askpay": return busy(t, "Sending", async () => { await sendFeedback("Payment", "Please send me the GCash or bank details for the E-Pandu subscription.", `E-Pandu ${INFO.version}`); notify("ok", "Request sent", `The E-Pandu team will email ${kv("account")?.email || "you"} with the payment details.`, 7000); });
-    case "copysite": await navigator.clipboard.writeText(STUDENT_SITE); return notify("ok", "Link copied", STUDENT_SITE);
-    case "opensite": return openUrl(STUDENT_SITE);
     case "backup": return busy(t, "Backing up", async () => { const n = await call("backup_now"); await render(true); notify("ok", "Backup saved", n); });
     case "restore": return confirmBox(`Restore ${d.name}?`, "Your records go back to how they were in that backup. What you have now is saved as a new backup first.", "Restore", async () => { const r = await call("restore", { name: d.name }); await load(); await render(true); notify("ok", "Backup restored", `Your previous records were kept as ${r.savedAs}.`, 7000); }, true);
     case "openfolder": { const p = await call("folder", { which: d.which }); if (!(await openPath(p).catch(() => false))) notify("info", "Folder location", p, 7000); return; }

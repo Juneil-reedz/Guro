@@ -4,7 +4,7 @@ import { esc, icon, hm, mins, days1, dayName, fmtDate, fmtTime, ago, bytes, toda
 import { all, byId, ofClass, kv } from "./db.js";
 import { compPct, termPct, transmute, passing, missingCount, attendanceOf, atRisk, finalPct, TERMS, DEFAULT_TRANS, PERIOD_SETS, termsOf, lastTerm, periodWeights } from "./grades.js";
 import { accountActive, cardTrial, trialActive, daysLeft, SYNC, classShared, E2EE } from "./cloud.js";
-import { STUDENT_SITE, PRICE_MONTHLY } from "./shared/config.js";
+import { PRICE_MONTHLY } from "./shared/config.js";
 
 export const MARK = `<svg viewBox="0 0 32 32" fill="none" stroke="#1e3d36" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8c4-2 8-2 12 1 4-3 8-3 12-1v17c-4-2-8-2-12 1-4-3-8-3-12-1z"/><path d="M16 9v17"/></svg>`;
 export const COLORS = ["#2f6fd6", "#c6402b", "#8a5cd6", "#1f7a4a", "#d9822b", "#0f8a8a", "#b8336a", "#5a6b2e"];
@@ -415,7 +415,6 @@ export function account(info) {
     <div class="form" style="margin-top:14px"><label>Months<select id="pay_m">${[1, 3, 6, 12].map((m) => `<option value="${m}">${m} month${m > 1 ? "s" : ""} · ₱${(m * PRICE_MONTHLY).toLocaleString()}</option>`).join("")}</select></label><label>Payment reference no.<input id="pay_ref" placeholder="e.g. 1009 876 543210"></label></div>
     <div class="row" style="margin-top:12px"><button class="btn chalk" data-act="sendpay">Send payment reference</button><button class="btn" data-act="askpay">Ask for payment details</button></div></details></div>
    <div class="card"><div class="row between"><h2>Encrypted chat</h2>${E2EE.state === "ready" ? '<span class="tag ok">On</span>' : E2EE.state ? `<button class="btn sm pri" data-act="e2ee">${E2EE.state === "recover" ? "Unlock" : "Turn on"}</button>` : '<span class="tag">Sign in to use</span>'}</div><p>Messages are encrypted on this computer before they're sent, so only you and the students in each chat can read them. Not E-Pandu, not your school.</p><p class="small mute" style="margin-top:8px">You need your 6-digit chat PIN to read your messages on another computer or after signing out.</p></div>
-   <div class="card"><h2>Student app</h2><p>Students open this on their phones, sign up, and join with each class code.</p><div class="row between" style="margin-top:14px"><b style="overflow-wrap:anywhere">${esc(STUDENT_SITE)}</b><div class="row"><button class="btn sm" data-act="copysite">Copy link</button><button class="btn sm" data-act="opensite">Open</button></div></div></div>
   </div><div style="display:grid;gap:24px">
    ${classProgress()}
    <div class="card"><h2>Sync</h2><p>${SYNC.state === "ok" ? "Everything is up to date." : SYNC.state === "offline" ? "You're offline. Your work is saved on this computer." : SYNC.state === "expired" ? SYNC.error : SYNC.state === "error" ? "The last sync had a problem: " + esc(SYNC.error) : "E-Pandu syncs every minute while you're online."}</p><div class="row between" style="margin-top:14px"><span class="mute small">Last sync: ${ago(kv("lastSync"))}${SYNC.pending ? ` · ${SYNC.pending} change${SYNC.pending > 1 ? "s" : ""} waiting` : ""}</span><button class="btn sm pri" data-act="sync">${icon("sync")} Sync now</button></div></div>
